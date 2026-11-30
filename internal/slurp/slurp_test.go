@@ -154,8 +154,22 @@ func TestStateUpdatesNeverChangeOldCopies(t *testing.T) {
 
 func TestSearchTextDropsFeatures(t *testing.T) {
 	job := Job{Tracks: []WantedTrack{{ArtistFolder: "Yung Kayo", Tags: tag.Tags{Title: "YEET (feat. Yeat)"}}}}
-	if got := searchText(job); got != "yung kayo yeet" {
+	if got := searchText(job); got != "*ung *ayo yeet" {
 		t.Errorf("searchText = %q", got)
+	}
+}
+
+func TestSearchTextWildcardsTheArtistPastExcludedPhrases(t *testing.T) {
+	cases := map[string]string{
+		"Franz Ferdinand": "*ranz *erdinand take me out",
+		"Beyoncé":         "*eyonce take me out",
+		"DJ Shadow":       "dj *hadow take me out",
+	}
+	for artist, want := range cases {
+		job := Job{Tracks: []WantedTrack{{ArtistFolder: artist, Tags: tag.Tags{Title: "Take Me Out"}}}}
+		if got := searchText(job); got != want {
+			t.Errorf("searchText for %s = %q, want %q", artist, got, want)
+		}
 	}
 }
 
