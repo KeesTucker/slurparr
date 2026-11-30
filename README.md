@@ -10,7 +10,8 @@ properly. Search MusicBrainz, hit Get, and slurparr does the rest:
    pick a folder.
 3. **Download**: slskd downloads the folder as a batch into
    `slurparr/<job>-<try>`. A failed or stalled folder sends the job back to
-   search.
+   search. Every 10 minutes, folders no active job is waiting on are deleted,
+   so anything Syncthing brings back is cleared again.
 4. **File**: writes tags from MusicBrainz (IDs, track numbers, cover art), drops
    the uploader's, and moves each file to `Artist/Album (Year)/03 - Title.flac`.
 5. **Rate**: liked songs get four stars in Plex once it scans them in.

@@ -58,8 +58,14 @@ func (s *Slurper) Run(ctx context.Context) {
 	slots := make(chan struct{}, max(s.Config.Workers, 1))
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
+	var lastSweep time.Time
 	for {
 		s.syncPlaylists(ctx)
+		isSweepDue := s.Now().Sub(lastSweep) > sweepEvery
+		if isSweepDue {
+			lastSweep = s.Now()
+			s.sweepDownloads()
+		}
 		for _, job := range s.jobsToStep() {
 			select {
 			case slots <- struct{}{}:

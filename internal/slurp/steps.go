@@ -194,7 +194,7 @@ func (s *Slurper) startDownload(ctx context.Context, job Job, c match.Candidate)
 		total += f.Size
 	}
 	// A folder per try, so files from a dropped folder never mix in.
-	folder := path.Join("slurparr", fmt.Sprintf("%s-%d", job.ID, len(job.Tried)))
+	folder := path.Join(downloadsSubfolder, fmt.Sprintf("%s-%d", job.ID, len(job.Tried)))
 	if err := s.Slskd.Download(ctx, c.Username, files, folder); err != nil {
 		job.Tried = append(job.Tried, c.Key())
 		return job.moveTo(StageSearching, "slskd wouldn't queue it: "+err.Error(), now)

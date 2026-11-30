@@ -210,3 +210,36 @@ func TestOwnPlaylistsSyncAgainWhenChanged(t *testing.T) {
 		t.Error("the token wasn't sent")
 	}
 }
+
+func TestSweepKeepsOnlyFoldersActiveJobsWaitOn(t *testing.T) {
+	downloads := t.TempDir()
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	store, _ := OpenStore(filepath.Join(t.TempDir(), "state.json"))
+	_ = store.Update(func(State) State {
+		return State{Jobs: []Job{
+			{ID: "done", Stage: StageDone, Download: &Download{Folder: "slurparr/done-0"}},
+			{ID: "busy", Stage: StageDownloading, Download: &Download{Folder: "slurparr/busy-1"}},
+		}}
+	})
+	longAgo := now.Add(-time.Hour)
+	folders := map[string]time.Time{"done-0": longAgo, "busy-0": longAgo, "busy-1": longAgo, "unknown-0": now}
+	for name, changed := range folders {
+		dir := filepath.Join(downloads, "slurparr", name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.WriteFile(filepath.Join(dir, "song.flac"), []byte("x"), 0o644)
+		_ = os.Chtimes(dir, changed, changed)
+	}
+	s := &Slurper{Store: store, Config: Config{DownloadsDir: downloads}, Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return now }}
+
+	s.sweepDownloads()
+
+	shouldRemain := map[string]bool{"done-0": false, "busy-0": false, "busy-1": true, "unknown-0": true}
+	for name, wanted := range shouldRemain {
+		_, err := os.Stat(filepath.Join(downloads, "slurparr", name))
+		if remains := err == nil; remains != wanted {
+			t.Errorf("%s remains %v, want %v", name, remains, wanted)
+		}
+	}
+}
