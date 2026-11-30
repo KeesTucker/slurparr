@@ -1,0 +1,26 @@
+version: "2"
+
+linters:
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - gosec
+    - bodyclose
+    - noctx
+  exclusions:
+    rules:
+      # Relax linting in test files — w.Write errors and security checks are noise there.
+      - path: _test\.go
+        linters:
+          - gosec
+          - errcheck
+      # Filing music is opening paths slurparr found itself, in folders and
+      # files Plex has to read as another user.
+      - linters: [gosec]
+        text: "G301|G304|G306|G703"
+      # Tag lengths fit: writeFLAC refuses any block past 16 MB.
+      - path: internal/tag/
+        linters: [gosec]
+        text: G115

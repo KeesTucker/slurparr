@@ -1,0 +1,88 @@
+{{define "queue"}}
+{{if not (or .Choosing .Active .Failed .Done)}}<p class="empty card">Nothing queued. Search for something above.</p>{{end}}
+
+{{if .Choosing}}
+<h4>Waiting for you</h4>
+<ul class="rows card">{{range .Choosing}}
+	<li class="row">
+		{{template "job-name" .}}
+		<button class="button small" hx-get="/jobs/{{.ID}}/choose" hx-target="#choose-body"
+			hx-on::after-request="document.getElementById('choose').showModal()">Pick a folder</button>
+		<button class="button ghost small" hx-post="/jobs/{{.ID}}/remove" hx-target="#queue">Drop</button>
+	</li>{{end}}
+</ul>{{end}}
+
+{{if .Active}}
+<h4>Working on {{.ActiveCount}}</h4>
+<ul class="rows card">{{range .Active}}
+	<li class="row">
+		{{template "job-name" .}}
+		{{if and .Download (eq .Stage "downloading")}}
+			<div class="progress" title="{{percent .Download.Progress}}%"><div style="width: {{percent .Download.Progress}}%"></div></div>
+		{{end}}
+		<span class="badge {{.Stage}}">{{stageLabel .Stage}}</span>
+	</li>{{end}}
+</ul>{{end}}
+
+{{if .Failed}}
+<h4>Failed {{.FailedCount}}</h4>
+<ul class="rows card">{{range .Failed}}
+	<li class="row">
+		{{template "job-name" .}}
+		<button class="button outline small" hx-post="/jobs/{{.ID}}/retry" hx-target="#queue">Retry</button>
+		<button class="button ghost small" hx-post="/jobs/{{.ID}}/remove" hx-target="#queue">Drop</button>
+	</li>{{end}}
+</ul>{{end}}
+
+{{if .Done}}
+<h4 class="with-action">Done {{.DoneCount}}
+	<button class="button ghost small" hx-post="/jobs/clear-done" hx-target="#queue">Clear</button></h4>
+<ul class="rows card">{{range .Done}}
+	<li class="row">
+		{{template "job-name" .}}
+		<span class="muted small">{{ago .Changed}}</span>
+	</li>{{end}}
+</ul>{{end}}
+{{end}}
+
+{{define "job-name"}}
+<div class="grow">
+	<div class="title">{{.Title}}{{if .IsAlbum}} <span class="muted small">· album, {{trackCount .}} tracks</span>{{end}}</div>
+	<div class="muted small">{{.Artist}} · {{.From}}{{if .ShouldRate}} · ★★★★{{end}}{{with .Note}} · <em>{{.}}</em>{{end}}</div>
+</div>
+{{end}}
+
+{{define "choose"}}
+<div class="pad">
+	<h3>{{.Title}}</h3>
+	<p class="muted small">{{.Artist}}. No folder was a sure match{{if .IsAlbum}} for all {{trackCount .}} tracks{{end}}. Pick one, or drop it.</p>
+	<ul class="rows">{{range $i, $c := .Candidates}}
+		<li class="row">
+			<div class="grow">
+				<div class="title">{{folderName $c.Directory}}</div>
+				<div class="muted small">{{$c.Username}} · {{$c.Format}} · {{len $c.Files}} file{{if ne (len $c.Files) 1}}s{{end}}{{if $c.Peer.HasFreeUploadSlot}} · free slot{{else}} · queue {{$c.Peer.QueueLength}}{{end}}</div>
+				<ul class="files small">{{range $c.Files}}<li>{{.Name}}</li>{{end}}</ul>
+			</div>
+			<button class="button small" hx-post="/jobs/{{$.ID}}/pick" hx-vals='{"candidate": "{{$i}}"}' hx-swap="none"
+				hx-on::after-request="this.closest('dialog').close()">Use</button>
+		</li>{{end}}
+	</ul>
+	<form method="dialog"><button class="button ghost">Close</button></form>
+</div>
+{{end}}
+
+{{define "library"}}
+<h3>Library</h3>
+{{if not .IsIndexed}}<p class="muted small">Reading the library…</p>
+{{else}}
+	{{if .Adopt.IsRunning}}
+		<p class="small">Adopting: {{.Adopt.Checked}} of {{.Adopt.Total}} files checked, {{.Adopt.Moved}} moved.</p>
+		<div class="progress"><div style="width: {{share .Adopt.Checked .Adopt.Total}}%"></div></div>
+	{{else}}
+		<p class="muted small">Re-tags every file with MusicBrainz IDs from MusicBrainz and moves it into slurparr's folders. Files without IDs stay put.</p>
+		{{if not .Adopt.Finished.IsZero}}<p class="small">Last adopt {{ago .Adopt.Finished}}: {{.Adopt.Checked}} files, {{.Adopt.Moved}} moved, {{len .Adopt.Skipped}} skipped.</p>{{end}}
+		<button class="button outline small" hx-post="/library/adopt" hx-target="closest .card">Adopt the library</button>
+	{{end}}
+	{{if .Untagged}}<p class="muted small">{{.Untagged}} files have no MusicBrainz IDs.</p>{{end}}
+{{end}}
+{{end}}

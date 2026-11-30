@@ -1,0 +1,374 @@
+package slurp
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/KeesTucker/slurparr/internal/library"
+	"github.com/KeesTucker/slurparr/internal/match"
+	"github.com/KeesTucker/slurparr/internal/musicbrainz"
+	"github.com/KeesTucker/slurparr/internal/plex"
+	"github.com/KeesTucker/slurparr/internal/slskd"
+	"github.com/KeesTucker/slurparr/internal/tag"
+	"github.com/KeesTucker/slurparr/internal/words"
+)
+
+const (
+	retryAfterError     = 5 * time.Minute
+	downloadCheckEvery  = 10 * time.Second
+	stalledAfter        = 30 * time.Minute
+	syncthingWaitsUntil = 2 * time.Hour
+	ratingWaitsUntil    = 6 * time.Hour
+	ratingCheckEvery    = 5 * time.Minute
+	// searchesAllowed is how many times a job searches before giving up:
+	// every failed folder sends it back to search.
+	searchesAllowed = 4
+	// fourStars is Plex's rating out of 10.
+	fourStars = 8
+)
+
+// find works out the release and its tracks.
+func (s *Slurper) find(ctx context.Context, job Job) Job {
+	now := s.Now()
+	if job.Lookup != nil && job.RecordingID == "" && len(job.Tracks) == 0 {
+		rec, err := s.MusicBrainz.FindRecording(ctx, job.Lookup.Artist, job.Lookup.Title)
+		switch {
+		case errors.Is(err, musicbrainz.ErrNotFound):
+			job.Tracks = []WantedTrack{looseTrack(*job.Lookup)}
+			return job.moveTo(StageSearching, "not on MusicBrainz: tagged from Spotify's names", now)
+		case err != nil:
+			return job.waitUntil(now.Add(retryAfterError), "MusicBrainz: "+err.Error())
+		}
+		job.RecordingID = rec.ID
+	}
+	if job.IsAlbum() {
+		return s.findAlbum(ctx, job)
+	}
+	if path, isInLibrary := s.Library.Has(job.RecordingID); isInLibrary {
+		job.Tracks = []WantedTrack{{Path: path, Tags: tag.Tags{Title: job.Title}}}
+		if job.ShouldRate && s.Plex != nil {
+			return job.moveTo(StageRating, "already in the library", now)
+		}
+		return job.moveTo(StageDone, "already in the library", now)
+	}
+	release, err := s.MusicBrainz.ReleaseOfRecording(ctx, job.RecordingID)
+	if err != nil {
+		return job.waitUntil(now.Add(retryAfterError), "MusicBrainz: "+err.Error())
+	}
+	medium, track, found := musicbrainz.TrackOf(release, job.RecordingID)
+	if !found {
+		return job.moveTo(StageFailed, "MusicBrainz lists the song on "+release.Title+" but not in its tracks", now)
+	}
+	wanted := wantedTrack(release, medium, track)
+	job.Tracks = []WantedTrack{wanted}
+	job.Title, job.Artist = wanted.Tags.Title, wanted.Tags.Artist
+	return job.moveTo(StageSearching, "", now)
+}
+
+func (s *Slurper) findAlbum(ctx context.Context, job Job) Job {
+	now := s.Now()
+	release, err := s.MusicBrainz.ReleaseOfGroup(ctx, job.ReleaseGroupID)
+	if err != nil {
+		return job.waitUntil(now.Add(retryAfterError), "MusicBrainz: "+err.Error())
+	}
+	job.Tracks = nil
+	for _, m := range release.Media {
+		for _, t := range m.Tracks {
+			wanted := wantedTrack(release, m, t)
+			if path, isInLibrary := s.Library.Has(t.Recording.ID); isInLibrary {
+				wanted.Path = path
+			}
+			job.Tracks = append(job.Tracks, wanted)
+		}
+	}
+	job.Title, job.Artist = release.Title, release.Credits.String()
+	if len(job.missingTracks()) == 0 {
+		return job.moveTo(StageDone, "already in the library", now)
+	}
+	return job.moveTo(StageSearching, "", now)
+}
+
+// missingTracks are the indexes of the tracks not in the library yet.
+func (j Job) missingTracks() []int {
+	var missing []int
+	for i, t := range j.Tracks {
+		if t.Path == "" {
+			missing = append(missing, i)
+		}
+	}
+	return missing
+}
+
+// search looks for the missing tracks on Soulseek and downloads a sure
+// match, or waits for Kees to pick one.
+func (s *Slurper) search(ctx context.Context, job Job) Job {
+	missing := job.missingTracks()
+	switch {
+	case len(job.Tracks) == 0:
+		return job.moveTo(StageFinding, "", s.Now())
+	case len(missing) == 0:
+		return job.moveTo(StageDone, "already in the library", s.Now())
+	case job.Searches >= searchesAllowed:
+		return job.moveTo(StageFailed, fmt.Sprintf("gave up after %d searches", job.Searches), s.Now())
+	}
+	if err := s.waitForSearchTurn(ctx); err != nil {
+		return job
+	}
+	wants := make([]match.Want, 0, len(missing))
+	for _, i := range missing {
+		t := job.Tracks[i]
+		wants = append(wants, match.Want{Artist: t.ArtistFolder, Title: t.Tags.Title, Album: t.Tags.Album, Number: t.Tags.TrackNumber, LengthSeconds: t.LengthSeconds})
+	}
+	responses, err := s.Slskd.Search(ctx, searchText(job))
+	now := s.Now()
+	if err != nil {
+		return job.waitUntil(now.Add(retryAfterError), err.Error())
+	}
+	job.Searches++
+	skip := map[string]bool{}
+	for _, key := range job.Tried {
+		skip[key] = true
+	}
+	candidates := match.Rank(wants, responses, skip)
+	// Candidates index the wants; point them back at the job's tracks.
+	for ci, c := range candidates {
+		files := make(map[int]slskd.File, len(c.Files))
+		for wi, f := range c.Files {
+			files[missing[wi]] = f
+		}
+		candidates[ci].Files = files
+	}
+	if len(candidates) == 0 {
+		return job.moveTo(StageFailed, "nothing on Soulseek", now)
+	}
+	if candidates[0].IsSure {
+		return s.startDownload(ctx, job, candidates[0])
+	}
+	job.Candidates = candidates[:min(len(candidates), 8)]
+	return job.moveTo(StageChoosing, "no sure match: pick a folder", now)
+}
+
+// searchText is what to search Soulseek for: the main artist and the title
+// without its features, as words only (Soulseek matches every word).
+func searchText(job Job) string {
+	t := job.Tracks[job.missingTracks()[0]]
+	name := t.Tags.Title
+	if job.IsAlbum() {
+		name = t.Tags.Album
+	}
+	return words.Normalise(t.ArtistFolder + " " + withoutFeatures(name))
+}
+
+func withoutFeatures(title string) string {
+	lower := strings.ToLower(title)
+	for _, marker := range []string{" (feat", " [feat", " feat.", " ft.", " (with ", " (ft"} {
+		if i := strings.Index(lower, marker); i > 0 {
+			return title[:i]
+		}
+	}
+	return title
+}
+
+// Pick downloads the folder Kees chose for a job waiting on one.
+func (s *Slurper) Pick(ctx context.Context, jobID string, candidate int) error {
+	job, ok := s.Store.Get().Job(jobID)
+	if !ok || job.Stage != StageChoosing || candidate < 0 || candidate >= len(job.Candidates) {
+		return errors.New("that job isn't waiting for a pick")
+	}
+	next := s.startDownload(ctx, job, job.Candidates[candidate])
+	return s.Store.UpdateJob(jobID, func(Job) Job { return next })
+}
+
+func (s *Slurper) startDownload(ctx context.Context, job Job, c match.Candidate) Job {
+	now := s.Now()
+	files := make([]slskd.File, 0, len(c.Files))
+	var total int64
+	for _, f := range c.Files {
+		files = append(files, f)
+		total += f.Size
+	}
+	// A folder per try, so files from a dropped folder never mix in.
+	folder := path.Join(downloadsSubfolder, fmt.Sprintf("%s-%d", job.ID, len(job.Tried)))
+	if err := s.Slskd.Download(ctx, c.Username, files, folder); err != nil {
+		job.Tried = append(job.Tried, c.Key())
+		return job.moveTo(StageSearching, "slskd wouldn't queue it: "+err.Error(), now)
+	}
+	job.Candidates = nil
+	job.Download = &Download{Candidate: c, Folder: folder, Started: now, LastProgress: now, TotalBytes: total}
+	return job.moveTo(StageDownloading, "", now).waitUntil(now.Add(downloadCheckEvery), "")
+}
+
+// checkDownload follows slskd's transfers, then waits for Syncthing to bring
+// the files over.
+func (s *Slurper) checkDownload(ctx context.Context, job Job) Job {
+	now := s.Now()
+	d := *job.Download
+	transfers, err := s.Slskd.Transfers(ctx, d.Candidate.Username)
+	if err != nil {
+		return job.waitUntil(now.Add(retryAfterError), err.Error())
+	}
+	var bytes int64
+	allSucceeded := true
+	for _, f := range d.Candidate.Files {
+		t, isKnown := transfers[f.Filename]
+		if isKnown && t.IsFailed() {
+			return s.dropFolder(job, "the peer's transfer ended: "+t.State)
+		}
+		bytes += t.BytesTransferred
+		allSucceeded = allSucceeded && isKnown && t.IsSucceeded()
+	}
+	if bytes > d.Bytes {
+		d.Bytes, d.LastProgress = bytes, now
+	}
+	isStalled := !allSucceeded && now.Sub(d.LastProgress) > stalledAfter
+	if isStalled {
+		return s.dropFolder(job, "stalled for half an hour")
+	}
+	if !allSucceeded {
+		job.Download = &d
+		return job.waitUntil(now.Add(downloadCheckEvery), "")
+	}
+	if d.TransfersEnded.IsZero() {
+		d.TransfersEnded = now
+	}
+	job.Download = &d
+	if _, haveAllArrived := s.arrivedFiles(d); !haveAllArrived {
+		if now.Sub(d.TransfersEnded) > syncthingWaitsUntil {
+			return job.moveTo(StageFailed, "slskd has it but it never reached "+s.downloadFolder(d), now)
+		}
+		return job.waitUntil(now.Add(downloadCheckEvery), "waiting for Syncthing")
+	}
+	return job.moveTo(StageFiling, "", now)
+}
+
+// dropFolder marks the folder as failed and sends the job back to search.
+func (s *Slurper) dropFolder(job Job, why string) Job {
+	job.Tried = append(job.Tried, job.Download.Candidate.Key())
+	job.Download = nil
+	return job.moveTo(StageSearching, why+"; trying another folder", s.Now())
+}
+
+func (s *Slurper) downloadFolder(d Download) string {
+	return filepath.Join(s.Config.DownloadsDir, filepath.FromSlash(d.Folder))
+}
+
+// arrivedFiles finds each downloaded file here, by track index. slskd may
+// rename a file with odd characters, so they're matched by size and
+// extension. Syncthing copies to a temp name and renames, so a full-size
+// file under a real name is complete.
+func (s *Slurper) arrivedFiles(d Download) (map[int]string, bool) {
+	entries, err := os.ReadDir(s.downloadFolder(d))
+	if err != nil {
+		return nil, false
+	}
+	found := map[int]string{}
+	taken := map[string]bool{}
+	for i, f := range d.Candidate.Files {
+		for _, e := range entries {
+			name := e.Name()
+			info, err := e.Info()
+			isCandidate := err == nil && !e.IsDir() && !strings.HasPrefix(name, ".syncthing.") && !taken[name]
+			if isCandidate && info.Size() == f.Size && strings.EqualFold(filepath.Ext(name), "."+f.Extension()) {
+				found[i], taken[name] = filepath.Join(s.downloadFolder(d), name), true
+				break
+			}
+		}
+	}
+	return found, len(found) == len(d.Candidate.Files)
+}
+
+// file tags each downloaded file and moves it into the library.
+func (s *Slurper) file(ctx context.Context, job Job) Job {
+	now := s.Now()
+	files := job.Download.Candidate.Files
+	var cover []byte
+	if releaseID := job.Tracks[firstKey(files)].Tags.ReleaseID; releaseID != "" {
+		// No cover is fine; the file keeps whatever it had.
+		cover, _ = s.MusicBrainz.CoverArt(ctx, releaseID)
+	}
+	arrived, haveAllArrived := s.arrivedFiles(*job.Download)
+	if !haveAllArrived {
+		return job.moveTo(StageDownloading, "the downloaded files went missing", now)
+	}
+	tracks := append([]WantedTrack(nil), job.Tracks...)
+	folders := map[string]bool{}
+	for i, f := range files {
+		local := arrived[i]
+		tags := tracks[i].Tags
+		tags.Cover = cover
+		if err := tag.Write(local, tags); err != nil {
+			return job.moveTo(StageFailed, "tagging: "+err.Error(), now)
+		}
+		rel := library.RelativePath(tracks[i].ArtistFolder, tags, f.Extension())
+		path, err := s.Library.Add(local, rel, tags.RecordingID)
+		if err != nil {
+			return job.moveTo(StageFailed, "filing: "+err.Error(), now)
+		}
+		tracks[i].Path = path
+		folders[filepath.Dir(path)] = true
+		_ = os.Remove(filepath.Dir(local))
+	}
+	job.Tracks = tracks
+	if s.Plex != nil {
+		for folder := range folders {
+			if err := s.Plex.Scan(ctx, s.plexPath(folder)); err != nil {
+				s.Log.Warn("asking Plex to scan", "folder", folder, "err", err)
+			}
+		}
+	}
+	missing := len(job.missingTracks())
+	note := ""
+	if missing > 0 {
+		note = fmt.Sprintf("the folder lacked %d of its tracks", missing)
+	}
+	if job.ShouldRate && s.Plex != nil {
+		return job.moveTo(StageRating, note, now).waitUntil(now.Add(time.Minute), note)
+	}
+	return job.moveTo(StageDone, note, now)
+}
+
+// rate gives each of the job's songs four stars once Plex has scanned it in.
+func (s *Slurper) rate(ctx context.Context, job Job) Job {
+	now := s.Now()
+	tracks := append([]WantedTrack(nil), job.Tracks...)
+	allRated := true
+	for i, t := range tracks {
+		if t.Path == "" || t.IsRated {
+			continue
+		}
+		err := s.Plex.Rate(ctx, s.plexPath(t.Path), t.Tags.Title, fourStars)
+		switch {
+		case err == nil:
+			tracks[i].IsRated = true
+		case errors.Is(err, plex.ErrTrackNotFound):
+			allRated = false
+		default:
+			job.Tracks = tracks
+			return job.waitUntil(now.Add(retryAfterError), err.Error())
+		}
+	}
+	job.Tracks = tracks
+	if allRated {
+		return job.moveTo(StageDone, "", now)
+	}
+	if now.Sub(job.Changed) > ratingWaitsUntil {
+		return job.moveTo(StageDone, "Plex never scanned it in, so it isn't rated", now)
+	}
+	return job.waitUntil(now.Add(ratingCheckEvery), "waiting for Plex to scan it in")
+}
+
+func firstKey(files map[int]slskd.File) int {
+	first := -1
+	for i := range files {
+		if first < 0 || i < first {
+			first = i
+		}
+	}
+	return first
+}

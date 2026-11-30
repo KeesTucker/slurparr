@@ -1,0 +1,196 @@
+package slurp
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/KeesTucker/slurparr/internal/library"
+	"github.com/KeesTucker/slurparr/internal/listenbrainz"
+	"github.com/KeesTucker/slurparr/internal/musicbrainz"
+	"github.com/KeesTucker/slurparr/internal/plex"
+	"github.com/KeesTucker/slurparr/internal/slskd"
+)
+
+// Config is where things are, as slurparr's container sees them.
+type Config struct {
+	// DownloadsDir is where slskd's downloads land here (through Syncthing):
+	// slskd puts each in a folder named after the peer's folder.
+	DownloadsDir string
+	// PlexLibraryRoot is the library's root as Plex sees it.
+	PlexLibraryRoot  string
+	ListenBrainzUser string
+	// Workers is how many jobs move along at once.
+	Workers int
+	// SearchGap spaces Soulseek searches: the server kicks clients that
+	// search too often.
+	SearchGap time.Duration
+}
+
+// Slurper moves jobs along. Plex and ListenBrainz are nil when not set up.
+type Slurper struct {
+	Store        *Store
+	Library      *library.Library
+	MusicBrainz  *musicbrainz.Client
+	Slskd        *slskd.Client
+	Plex         *plex.Client
+	ListenBrainz *listenbrainz.Client
+	Config       Config
+	Log          *slog.Logger
+	Now          func() time.Time
+
+	mu         sync.Mutex
+	busy       map[string]bool
+	lastSearch time.Time
+	untagged   []string
+	indexed    bool
+}
+
+// Run works through the jobs until ctx ends.
+func (s *Slurper) Run(ctx context.Context) {
+	s.busy = map[string]bool{}
+	go s.indexLibrary()
+	slots := make(chan struct{}, max(s.Config.Workers, 1))
+	tick := time.NewTicker(2 * time.Second)
+	defer tick.Stop()
+	var lastSweep time.Time
+	for {
+		s.syncPlaylists(ctx)
+		isSweepDue := s.Now().Sub(lastSweep) > sweepEvery
+		if isSweepDue {
+			lastSweep = s.Now()
+			s.sweepDownloads()
+		}
+		for _, job := range s.jobsToStep() {
+			select {
+			case slots <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			go func() {
+				defer func() { <-slots; s.setBusy(job.ID, false) }()
+				defer s.failOnPanic(job)
+				s.step(ctx, job)
+			}()
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+func (s *Slurper) indexLibrary() {
+	untagged, err := s.Library.Index()
+	if err != nil {
+		s.Log.Error("reading the library", "err", err)
+	}
+	s.mu.Lock()
+	s.untagged, s.indexed = untagged, true
+	s.mu.Unlock()
+	s.Log.Info("library read", "untagged", len(untagged))
+}
+
+// LibraryStatus says whether the library's been read, and which files have
+// no MusicBrainz IDs.
+func (s *Slurper) LibraryStatus() (isIndexed bool, untagged []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.indexed, s.untagged
+}
+
+// jobsToStep picks the active jobs that are due and not already running,
+// oldest first, and marks them busy.
+func (s *Slurper) jobsToStep() []Job {
+	now := s.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var due []Job
+	for _, j := range s.Store.Get().Jobs {
+		isDue := j.Stage.IsActive() && !now.Before(j.NextTry) && !s.busy[j.ID]
+		if isDue {
+			due = append(due, j)
+		}
+	}
+	sort.SliceStable(due, func(a, b int) bool { return due[a].Added.Before(due[b].Added) })
+	for _, j := range due {
+		s.busy[j.ID] = true
+	}
+	return due
+}
+
+func (s *Slurper) setBusy(id string, isBusy bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if isBusy {
+		s.busy[id] = true
+	} else {
+		delete(s.busy, id)
+	}
+}
+
+func (s *Slurper) step(ctx context.Context, job Job) {
+	var next Job
+	switch job.Stage {
+	case StageFinding:
+		next = s.find(ctx, job)
+	case StageSearching:
+		next = s.search(ctx, job)
+	case StageDownloading:
+		next = s.checkDownload(ctx, job)
+	case StageFiling:
+		next = s.file(ctx, job)
+	case StageRating:
+		next = s.rate(ctx, job)
+	default:
+		return
+	}
+	if err := s.Store.UpdateJob(job.ID, func(Job) Job { return next }); err != nil {
+		s.Log.Error("saving the state", "err", err)
+	}
+}
+
+// failOnPanic fails a job whose step panicked, so one bad job can't stop the
+// rest.
+func (s *Slurper) failOnPanic(job Job) {
+	recovered := recover()
+	if recovered == nil {
+		return
+	}
+	s.Log.Error("a job's step panicked", "job", job.ID, "stage", job.Stage, "panic", recovered)
+	_ = s.Store.UpdateJob(job.ID, func(j Job) Job {
+		return j.moveTo(StageFailed, fmt.Sprintf("slurparr hit a bug at %s: %v", j.Stage, recovered), s.Now())
+	})
+}
+
+// waitForSearchTurn blocks until the search gap has passed since the last search.
+func (s *Slurper) waitForSearchTurn(ctx context.Context) error {
+	s.mu.Lock()
+	next := s.lastSearch.Add(s.Config.SearchGap)
+	if now := time.Now(); next.Before(now) {
+		next = now
+	}
+	s.lastSearch = next
+	s.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(time.Until(next)):
+		return nil
+	}
+}
+
+// plexPath is a library file's path as Plex sees it.
+func (s *Slurper) plexPath(path string) string {
+	rel, err := filepath.Rel(s.Library.Root, path)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return path
+	}
+	return filepath.Join(s.Config.PlexLibraryRoot, rel)
+}
