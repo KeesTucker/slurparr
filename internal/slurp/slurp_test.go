@@ -243,3 +243,25 @@ func TestSweepKeepsOnlyFoldersActiveJobsWaitOn(t *testing.T) {
 		}
 	}
 }
+
+func TestDownloadChecksStartWhileSearchesFillTheirSlots(t *testing.T) {
+	s := &Slurper{busy: map[string]bool{}, Log: slog.New(slog.DiscardHandler)}
+	pools := newWorkerPools(1)
+	pools.searches <- struct{}{} // a search holds the only search slot
+	s.busy["searching"], s.busy["downloading"] = true, true
+
+	searchStarted := s.startStep(t.Context(), Job{ID: "searching", Stage: StageSearching}, pools)
+	// A stage step ignores, so the started goroutine does nothing; only the
+	// pool it's sent to matters.
+	checkStarted := s.startStep(t.Context(), Job{ID: "downloading", Stage: Stage("not-a-search")}, pools)
+
+	s.mu.Lock()
+	searchStillBusy := s.busy["searching"]
+	s.mu.Unlock()
+	if searchStarted || searchStillBusy {
+		t.Errorf("a search started (%v) or stayed busy (%v) with its pool full", searchStarted, searchStillBusy)
+	}
+	if !checkStarted {
+		t.Error("a download check waited on the search pool")
+	}
+}

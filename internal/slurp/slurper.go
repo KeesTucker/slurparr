@@ -25,7 +25,8 @@ type Config struct {
 	// PlexLibraryRoot is the library's root as Plex sees it.
 	PlexLibraryRoot  string
 	ListenBrainzUser string
-	// Workers is how many jobs move along at once.
+	// Workers is how many searches move along at once, and again how many
+	// other steps (download checks, filing, lookups).
 	Workers int
 	// SearchGap spaces Soulseek searches: the server kicks clients that
 	// search too often.
@@ -55,7 +56,7 @@ type Slurper struct {
 func (s *Slurper) Run(ctx context.Context) {
 	s.busy = map[string]bool{}
 	go s.indexLibrary()
-	slots := make(chan struct{}, max(s.Config.Workers, 1))
+	pools := newWorkerPools(s.Config.Workers)
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 	var lastSweep time.Time
@@ -67,16 +68,7 @@ func (s *Slurper) Run(ctx context.Context) {
 			s.sweepDownloads()
 		}
 		for _, job := range s.jobsToStep() {
-			select {
-			case slots <- struct{}{}:
-			case <-ctx.Done():
-				return
-			}
-			go func() {
-				defer func() { <-slots; s.setBusy(job.ID, false) }()
-				defer s.failOnPanic(job)
-				s.step(ctx, job)
-			}()
+			s.startStep(ctx, job, pools)
 		}
 		select {
 		case <-ctx.Done():
@@ -84,6 +76,45 @@ func (s *Slurper) Run(ctx context.Context) {
 		case <-tick.C:
 		}
 	}
+}
+
+// workerPools splits the workers in two. Searches wait their turn on
+// SearchGap while holding a slot, so a long search backlog filled every slot
+// and download checks waited a whole pass between looks.
+type workerPools struct {
+	searches chan struct{}
+	others   chan struct{}
+}
+
+func newWorkerPools(workersEach int) workerPools {
+	size := max(workersEach, 1)
+	return workerPools{searches: make(chan struct{}, size), others: make(chan struct{}, size)}
+}
+
+func (p workerPools) poolFor(job Job) chan struct{} {
+	if job.Stage == StageSearching {
+		return p.searches
+	}
+	return p.others
+}
+
+// startStep steps job in the background if its pool has a free slot. With
+// none, the job is let go and comes round again on the next tick, so a full
+// pool never holds up the rest.
+func (s *Slurper) startStep(ctx context.Context, job Job, pools workerPools) bool {
+	pool := pools.poolFor(job)
+	select {
+	case pool <- struct{}{}:
+	default:
+		s.setBusy(job.ID, false)
+		return false
+	}
+	go func() {
+		defer func() { <-pool; s.setBusy(job.ID, false) }()
+		defer s.failOnPanic(job)
+		s.step(ctx, job)
+	}()
+	return true
 }
 
 func (s *Slurper) indexLibrary() {
