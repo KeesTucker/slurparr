@@ -1,0 +1,66 @@
+{{define "page"}}<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>slurparr</title>
+	<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+	<link rel="stylesheet" href="/static/slurparr.css">
+	<script src="/static/htmx.min.js" defer></script>
+</head>
+<body>
+<header class="bar">
+	<div class="wrap bar-inner">
+		<span class="brand">
+			<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M21 2h3v9.5a8 8 0 1 1-6 0V8h3zM9 14a7 7 0 1 0 0 14 7 7 0 0 0 0-14z"/></svg>
+			slurparr
+		</span>
+		<span class="muted small">songs, straight off Soulseek</span>
+	</div>
+</header>
+
+<main class="wrap">
+	<section class="card">
+		<form class="search" hx-get="/search" hx-target="#results"
+			hx-trigger="submit, input changed delay:600ms from:#q, change from:.kinds" hx-indicator="#searching">
+			<input id="q" name="q" type="search" placeholder="Artist, song or album" autocomplete="off" autofocus>
+			<div class="kinds" role="radiogroup">
+				<label><input type="radio" name="kind" value="songs" checked><span>Songs</span></label>
+				<label><input type="radio" name="kind" value="albums"><span>Albums</span></label>
+				<label><input type="radio" name="kind" value="artists"><span>Artists</span></label>
+			</div>
+			<span id="searching" class="indicator muted small">Asking MusicBrainz…</span>
+		</form>
+		<div id="results"></div>
+	</section>
+
+	<section>
+		<h2>Queue</h2>
+		<div id="queue" hx-get="/queue" hx-trigger="load, every 3s, queue-changed from:body"></div>
+	</section>
+
+	<section class="two">
+		<div class="card pad">
+			<h3>Liked songs</h3>
+			<p class="muted small">Upload <code>YourLibrary.json</code> from Spotify's account data export. Each liked song is downloaded and gets four stars in Plexamp.</p>
+			<form hx-post="/liked-songs" hx-encoding="multipart/form-data" hx-target="#imported">
+				<input type="file" name="library" accept=".json,application/json">
+				<button class="button">Import</button>
+			</form>
+			<div id="imported"></div>
+		</div>
+		<div class="card pad" hx-get="/library" hx-trigger="load, every 5s"></div>
+	</section>
+</main>
+
+<dialog id="choose" class="card">
+	<div id="choose-body"></div>
+</dialog>
+</body>
+</html>{{end}}
+
+{{define "error"}}<p class="error">{{.}}</p>{{end}}
+
+{{define "added"}}<span class="badge">{{.}}</span>{{end}}
+
+{{define "imported"}}<p class="small">{{.Liked}} liked songs, {{.Added}} new to the queue.</p>{{end}}

@@ -1,0 +1,45 @@
+{{define "results"}}
+{{if .Artist}}<h3 class="results-title">{{.Artist}}</h3>{{end}}
+{{if eq .Kind "songs"}}
+	{{if .Recordings}}<ul class="rows">
+	{{range .Recordings}}
+		<li class="row">
+			<div class="grow">
+				<div class="title">{{.Title}}</div>
+				<div class="muted small">{{.Credits}}{{with .Release.Title}} · {{.}}{{end}}{{with .Release.Year}} · {{.}}{{end}}</div>
+			</div>
+			<span class="muted small num">{{minutes .LengthMs}}</span>
+			{{if .IsInLibrary}}<span class="badge">In the library</span>{{else}}
+			<form hx-post="/songs" hx-swap="outerHTML">
+				<input type="hidden" name="recording" value="{{.ID}}"><input type="hidden" name="title" value="{{.Title}}"><input type="hidden" name="artist" value="{{.Credits}}">
+				<button class="button small">Get</button>
+			</form>{{end}}
+		</li>
+	{{end}}</ul>{{else if .Query}}<p class="empty">No songs found.</p>{{end}}
+{{else if eq .Kind "albums"}}
+	{{if .Groups}}<ul class="rows">
+	{{range .Groups}}
+		<li class="row">
+			<div class="grow">
+				<div class="title">{{.Title}}</div>
+				<div class="muted small">{{.Credits}} · {{.Kind}}{{with .Year}} · {{.}}{{end}}</div>
+			</div>
+			<form hx-post="/albums" hx-swap="outerHTML">
+				<input type="hidden" name="group" value="{{.ID}}"><input type="hidden" name="title" value="{{.Title}}"><input type="hidden" name="artist" value="{{.Credits}}">
+				<button class="button small">Get {{.PrimaryType}}</button>
+			</form>
+		</li>
+	{{end}}</ul>{{else}}<p class="empty">No albums found.</p>{{end}}
+{{else}}
+	{{if .Artists}}<ul class="rows">
+	{{range .Artists}}
+		<li class="row link" hx-get="/artists/{{.ID}}?name={{urlquery .Name}}" hx-target="#results">
+			<div class="grow">
+				<div class="title">{{.Name}}</div>
+				<div class="muted small">{{.Disambiguation}}{{if and .Disambiguation .Country}} · {{end}}{{.Country}}</div>
+			</div>
+			<span class="muted">›</span>
+		</li>
+	{{end}}</ul>{{else}}<p class="empty">No artists found.</p>{{end}}
+{{end}}
+{{end}}

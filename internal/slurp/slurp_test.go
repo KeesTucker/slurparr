@@ -1,0 +1,212 @@
+package slurp
+
+import (
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/KeesTucker/slurparr/internal/library"
+	"github.com/KeesTucker/slurparr/internal/listenbrainz"
+	"github.com/KeesTucker/slurparr/internal/musicbrainz"
+	"github.com/KeesTucker/slurparr/internal/slskd"
+	"github.com/KeesTucker/slurparr/internal/tag"
+)
+
+const peerFile = `@@music\Yeat\2093 (2024)\03 - ILUV.flac`
+
+// fakeMusicBrainz knows one recording on one album, with no cover.
+func fakeMusicBrainz(t *testing.T) *httptest.Server {
+	release := map[string]any{
+		"id": "rel-1", "title": "2093", "status": "Official", "date": "2024-02-16",
+		"artist-credit": []any{map[string]any{"name": "Yeat", "artist": map[string]any{"id": "art-1", "name": "Yeat"}}},
+		"release-group": map[string]any{"id": "rg-1", "primary-type": "Album"},
+		"media": []any{map[string]any{"position": 1, "track-count": 22, "tracks": []any{
+			map[string]any{"id": "trk-3", "position": 3, "title": "ILUV", "length": 1000, "recording": map[string]any{"id": "rec-1"}},
+		}}},
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /ws/2/recording/rec-1", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "rec-1", "releases": []any{release}})
+	})
+	mux.HandleFunc("GET /ws/2/release/rel-1", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(release)
+	})
+	mux.HandleFunc("/release/", http.NotFound)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// fakeSlskd finds one peer with the song and "downloads" it by copying audio
+// into the batch's destination, as slskd and then Syncthing would.
+func fakeSlskd(t *testing.T, audio, downloadsDir string) *httptest.Server {
+	info, err := os.Stat(audio)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/v0/searches", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"id": "s-1"}`)
+	})
+	mux.HandleFunc("GET /api/v0/searches/s-1", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"isComplete": true}`)
+	})
+	mux.HandleFunc("GET /api/v0/searches/s-1/responses", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode([]slskd.Response{{
+			Username: "peer", HasFreeUploadSlot: true,
+			Files: []slskd.File{{Filename: peerFile, Size: info.Size(), LengthSeconds: 1}},
+		}})
+	})
+	mux.HandleFunc("DELETE /api/v0/searches/s-1", func(http.ResponseWriter, *http.Request) {})
+	mux.HandleFunc("POST /api/v0/transfers/downloads/batches", func(w http.ResponseWriter, r *http.Request) {
+		var batch struct {
+			Options struct {
+				Destination string `json:"destination"`
+			} `json:"options"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&batch)
+		dir := filepath.Join(downloadsDir, batch.Options.Destination)
+		data, _ := os.ReadFile(audio)
+		_ = os.MkdirAll(dir, 0o755)
+		// slskd swapped the colon-free name for a sanitised one; matching is by size.
+		_ = os.WriteFile(filepath.Join(dir, "03 - ILUV (sanitised).flac"), data, 0o644)
+		w.WriteHeader(http.StatusCreated)
+	})
+	mux.HandleFunc("GET /api/v0/transfers/downloads/peer", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"directories": []any{map[string]any{"files": []any{
+			map[string]any{"filename": peerFile, "state": "Completed, Succeeded", "bytesTransferred": info.Size()},
+		}}}})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestSongGoesFromSearchToLibrary(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("no ffmpeg")
+	}
+	dir := t.TempDir()
+	audio := filepath.Join(dir, "peer.flac")
+	out, err := exec.CommandContext(t.Context(), "ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc", "-t", "1", audio).CombinedOutput()
+	if err != nil {
+		t.Fatalf("ffmpeg: %v: %s", err, out)
+	}
+	downloads, libraryDir := filepath.Join(dir, "downloads"), filepath.Join(dir, "music")
+	store, err := OpenStore(filepath.Join(dir, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mb := fakeMusicBrainz(t)
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	s := &Slurper{
+		Store:       store,
+		Library:     library.New(libraryDir),
+		MusicBrainz: musicbrainz.New(mb.URL, nil).WithCoverArtBase(mb.URL),
+		Slskd:       slskd.New(fakeSlskd(t, audio, downloads).URL, "key", nil),
+		Config:      Config{DownloadsDir: downloads},
+		Log:         slog.New(slog.DiscardHandler),
+		Now:         func() time.Time { return now },
+	}
+
+	job, err := s.AddSong("rec-1", "ILUV", "Yeat", FromSearch, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 10 {
+		job, _ = store.Get().Job(job.ID)
+		if !job.Stage.IsActive() {
+			break
+		}
+		now = now.Add(time.Minute)
+		s.step(t.Context(), job)
+	}
+	if job.Stage != StageDone {
+		t.Fatalf("stage %s (%s)", job.Stage, job.Note)
+	}
+	want := filepath.Join(libraryDir, "Yeat", "2093 (2024)", "03 - ILUV.flac")
+	if job.Tracks[0].Path != want {
+		t.Fatalf("filed at %s, want %s", job.Tracks[0].Path, want)
+	}
+	ids, err := tag.Read(want)
+	if err != nil || ids != (tag.IDs{RecordingID: "rec-1", ReleaseID: "rel-1"}) {
+		t.Errorf("tags %+v, %v", ids, err)
+	}
+	if path, has := s.Library.Has("rec-1"); !has || path != want {
+		t.Errorf("library index has %q, %v", path, has)
+	}
+}
+
+func TestStateUpdatesNeverChangeOldCopies(t *testing.T) {
+	before := State{Jobs: []Job{{ID: "a", Stage: StageFinding}}}
+	after := before.WithJob(Job{ID: "a", Stage: StageDone})
+	if before.Jobs[0].Stage != StageFinding || after.Jobs[0].Stage != StageDone {
+		t.Errorf("before %s, after %s", before.Jobs[0].Stage, after.Jobs[0].Stage)
+	}
+}
+
+func TestSearchTextDropsFeatures(t *testing.T) {
+	job := Job{Tracks: []WantedTrack{{ArtistFolder: "Yung Kayo", Tags: tag.Tags{Title: "YEET (feat. Yeat)"}}}}
+	if got := searchText(job); got != "yung kayo yeet" {
+		t.Errorf("searchText = %q", got)
+	}
+}
+
+func TestOwnPlaylistsSyncAgainWhenChanged(t *testing.T) {
+	modified := "2026-11-30T10:00:00+00:00"
+	tracks := []string{"rec-1"}
+	var sawToken bool
+	lb := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sawToken = sawToken || r.Header.Get("Authorization") == "Token secret"
+		switch r.URL.Path {
+		case "/1/user/antboy/playlists/createdfor":
+			_, _ = io.WriteString(w, `{"playlists": []}`)
+		case "/1/user/antboy/playlists":
+			_, _ = io.WriteString(w, `{"playlists": [{"playlist": {"identifier": "https://listenbrainz.org/playlist/pl-1", "title": "gym",
+				"extension": {"https://musicbrainz.org/doc/jspf#playlist": {"last_modified_at": "`+modified+`", "public": false}}}}]}`)
+		case "/1/playlist/pl-1":
+			var items []map[string]any
+			for _, id := range tracks {
+				items = append(items, map[string]any{"identifier": []string{"https://musicbrainz.org/recording/" + id}, "title": id})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"playlist": map[string]any{"track": items}})
+		}
+	}))
+	defer lb.Close()
+	store, _ := OpenStore(filepath.Join(t.TempDir(), "state.json"))
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	s := &Slurper{
+		Store: store, Library: library.New(t.TempDir()), Log: slog.New(slog.DiscardHandler),
+		ListenBrainz: listenbrainz.New(lb.URL, nil).WithToken("secret"),
+		Config:       Config{ListenBrainzUser: "antboy"},
+		Now:          func() time.Time { return now },
+	}
+	sync := func() int {
+		now = now.Add(2 * time.Hour)
+		s.syncPlaylists(t.Context())
+		return len(store.Get().Jobs)
+	}
+	if got := sync(); got != 1 {
+		t.Fatalf("first sync queued %d", got)
+	}
+	if got := sync(); got != 1 {
+		t.Errorf("an unchanged playlist queued again: %d jobs", got)
+	}
+	modified, tracks = "2026-11-30T15:00:00+00:00", []string{"rec-1", "rec-2"}
+	if got := sync(); got != 2 {
+		t.Errorf("after a change, %d jobs, want the new song too", got)
+	}
+	if job := store.Get().Jobs[0]; job.From != "gym" || job.ShouldRate {
+		t.Errorf("job from %q, rated %v", job.From, job.ShouldRate)
+	}
+	if !sawToken {
+		t.Error("the token wasn't sent")
+	}
+}
