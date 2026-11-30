@@ -22,38 +22,25 @@
 	--moss-900: #11200e;
 	--moss-950: #081107;
 
-	--page: var(--moss-50);
-	--surface: var(--moss-100);
-	--border: var(--moss-400);
-	--text: var(--moss-900);
-	--heading: var(--moss-800);
-	--muted: var(--moss-600);
-	--hover: var(--moss-200);
-	--button: var(--moss-700);
-	--button-text: var(--moss-50);
-	--button-hover: var(--moss-600);
-	--error-bg: #fef2f2;
-	--error: #b91c1c;
-	color-scheme: light;
+	/* Each colour is light-dark(light, dark): color-scheme picks, so the
+	   device's setting wins until theme.js sets data-theme. */
+	--page: light-dark(var(--moss-50), var(--moss-950));
+	--surface: light-dark(var(--moss-100), var(--moss-900));
+	--border: light-dark(var(--moss-400), var(--moss-700));
+	--text: light-dark(var(--moss-900), var(--moss-100));
+	--heading: light-dark(var(--moss-800), var(--moss-100));
+	--muted: light-dark(var(--moss-600), var(--moss-400));
+	--hover: light-dark(var(--moss-200), var(--moss-800));
+	--button: light-dark(var(--moss-700), var(--moss-300));
+	--button-text: light-dark(var(--moss-50), var(--moss-950));
+	--button-hover: light-dark(var(--moss-600), var(--moss-200));
+	--error-bg: light-dark(#fef2f2, #450a0a66);
+	--error: light-dark(#b91c1c, #f87171);
+	color-scheme: light dark;
 }
 
-@media (prefers-color-scheme: dark) {
-	:root {
-		--page: var(--moss-950);
-		--surface: var(--moss-900);
-		--border: var(--moss-700);
-		--text: var(--moss-100);
-		--heading: var(--moss-100);
-		--muted: var(--moss-400);
-		--hover: var(--moss-800);
-		--button: var(--moss-300);
-		--button-text: var(--moss-950);
-		--button-hover: var(--moss-200);
-		--error-bg: #450a0a66;
-		--error: #f87171;
-		color-scheme: dark;
-	}
-}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 
 *, *::before, *::after { box-sizing: border-box; }
 
@@ -77,6 +64,13 @@ main.wrap { padding-top: 1.5rem; padding-bottom: 4rem; }
 .bar { position: sticky; top: 0; z-index: 10; background: var(--surface); border-bottom: 1px solid var(--border); }
 .bar-inner { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-top: .5rem; padding-bottom: .5rem; }
 .brand { display: flex; align-items: center; gap: .5rem; font-size: 1.25rem; user-select: none; }
+.bar-end { display: flex; align-items: center; gap: .75rem; }
+.theme-toggle {
+	display: grid; place-items: center; width: 2rem; height: 2rem; padding: 0;
+	border: 1px solid var(--border); border-radius: 999px; background: none; color: var(--heading); cursor: pointer;
+}
+.theme-toggle:hover { background: var(--hover); }
+.theme-toggle svg { width: 1rem; height: 1rem; fill: currentColor; }
 .brand svg { width: 1.6rem; height: 1.6rem; fill: var(--heading); }
 
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: .75rem; box-shadow: 0 4px 6px -1px #0000001a, 0 2px 4px -2px #0000001a; }
