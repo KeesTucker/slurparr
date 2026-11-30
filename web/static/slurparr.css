@@ -84,7 +84,9 @@ main.wrap { padding-top: 1.5rem; padding-bottom: 4rem; }
 .error { margin: .75rem 1rem; padding: .75rem 1rem; border: 1px solid var(--error); border-radius: .5rem; background: var(--error-bg); color: var(--error); font-size: .9rem; }
 
 .search { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; padding: 1rem 1.25rem; }
-#results:not(:empty) { border-top: 1px solid var(--border); }
+/* :has(*), not :empty: a cleared search swaps in a bare newline, which :empty
+   doesn't count, and left a stray border under the search. */
+#results:has(*) { border-top: 1px solid var(--border); }
 .search input[type=search] {
 	flex: 1 1 18rem; font: inherit; font-size: 1.1rem; color: var(--text);
 	background: var(--page); border: 1px solid var(--border); border-radius: .5rem; padding: .5rem .75rem;
@@ -98,7 +100,7 @@ main.wrap { padding-top: 1.5rem; padding-bottom: 4rem; }
 .kinds input:focus-visible + span { outline: 2px solid var(--moss-500); }
 .indicator { display: none; }
 .htmx-request .indicator, .indicator.htmx-request { display: inline; }
-#results:empty { display: none; }
+#results:not(:has(*)) { display: none; }
 .results-title { padding: 1rem 1.25rem 0; margin: 0; }
 
 .rows { list-style: none; margin: 0; padding: 0; }
