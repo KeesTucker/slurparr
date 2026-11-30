@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.1](https://github.com/KeesTucker/slurparr/compare/v1.1.0...v1.1.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* wildcard the artist so excluded phrases don't drop searches ([#8](https://github.com/KeesTucker/slurparr/issues/8)) ([e3bcfcf](https://github.com/KeesTucker/slurparr/commit/e3bcfcfd990b4e665f1c30191ace77ae3a59615f))
+
 ## [1.1.0](https://github.com/KeesTucker/slurparr/compare/v1.0.0...v1.1.0) (2026-11-30)
 
 
