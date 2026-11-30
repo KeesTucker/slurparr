@@ -6,6 +6,7 @@
 	<title>slurparr</title>
 	<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 	<link rel="stylesheet" href="/static/slurparr.css">
+	<script src="/static/theme.js"></script>
 	<script src="/static/htmx.min.js" defer></script>
 </head>
 <body>
@@ -15,7 +16,12 @@
 			<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M21 2h3v9.5a8 8 0 1 1-6 0V8h3zM9 14a7 7 0 1 0 0 14 7 7 0 0 0 0-14z"/></svg>
 			slurparr
 		</span>
-		<span class="muted small">songs, straight off Soulseek</span>
+		<div class="bar-end">
+			<span class="muted small">songs, straight off Soulseek</span>
+			<button type="button" class="theme-toggle" aria-label="Switch between light and dark" title="Light or dark">
+				<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm0 1.5v11a5.5 5.5 0 0 1 0-11z"/></svg>
+			</button>
+		</div>
 	</div>
 </header>
 
