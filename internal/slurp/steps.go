@@ -162,7 +162,26 @@ func searchText(job Job) string {
 	if job.IsAlbum() {
 		name = t.Tags.Album
 	}
-	return words.Normalise(t.ArtistFolder + " " + withoutFeatures(name))
+	artist := wildcardedWords(words.Split(t.ArtistFolder))
+	return strings.Join(append(artist, words.Split(withoutFeatures(name))...), " ")
+}
+
+// wildcardedWords swaps each word's first letter for Soulseek's * wildcard.
+// The server keeps a list of excluded phrases, mostly big-label artists
+// ("franz ferdinand", "rihanna"), and peers drop any search containing one;
+// "*ranz *erdinand" still finds the same files. Words under 3 letters stay
+// whole, as a wildcard that short matches too much.
+func wildcardedWords(plain []string) []string {
+	wildcarded := make([]string, len(plain))
+	for i, word := range plain {
+		letters := []rune(word)
+		isLongEnough := len(letters) >= 3
+		if isLongEnough {
+			word = "*" + string(letters[1:])
+		}
+		wildcarded[i] = word
+	}
+	return wildcarded
 }
 
 func withoutFeatures(title string) string {
