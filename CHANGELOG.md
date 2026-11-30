@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.1.0](https://github.com/KeesTucker/slurparr/compare/v1.0.0...v1.1.0) (2026-11-30)
+
+
+### Features
+
+* light and dark toggle ([#5](https://github.com/KeesTucker/slurparr/issues/5)) ([61b94e0](https://github.com/KeesTucker/slurparr/commit/61b94e0595e409a7309e3a039dfe7b060cddf2e0))
+
+
+### Bug Fixes
+
+* check downloads while searches queue up ([#7](https://github.com/KeesTucker/slurparr/issues/7)) ([7a1c87a](https://github.com/KeesTucker/slurparr/commit/7a1c87ad65bd84bc774cacd26bce1071ca7e8cd4))
+
 ## 1.0.0 (2026-11-30)
 
 
