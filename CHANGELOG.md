@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.2](https://github.com/KeesTucker/slurparr/compare/v1.1.1...v1.1.2) (2026-11-30)
+
+
+### Bug Fixes
+
+* no stray border under an emptied search ([#10](https://github.com/KeesTucker/slurparr/issues/10)) ([94a44b2](https://github.com/KeesTucker/slurparr/commit/94a44b26a89ceea028d42d326658f7c3aa6bab16))
+
 ## [1.1.1](https://github.com/KeesTucker/slurparr/compare/v1.1.0...v1.1.1) (2026-11-30)
 
 
