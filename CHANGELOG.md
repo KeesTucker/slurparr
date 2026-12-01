@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.5.0](https://github.com/KeesTucker/slurparr/compare/v1.4.0...v1.5.0) (2026-12-01)
+
+
+### Features
+
+* check downloads by sound with acoustid before filing ([#19](https://github.com/KeesTucker/slurparr/issues/19)) ([abd1319](https://github.com/KeesTucker/slurparr/commit/abd1319cb8889450ed235ddf4e121c1cf5022f01))
+* search the library with a wrong song button, and retry songs waiting on a pick ([#20](https://github.com/KeesTucker/slurparr/issues/20)) ([455b917](https://github.com/KeesTucker/slurparr/commit/455b91767bbeb9fee79747a88258aa79707eb439))
+
 ## [1.4.0](https://github.com/KeesTucker/slurparr/compare/v1.3.0...v1.4.0) (2026-12-01)
 
 
