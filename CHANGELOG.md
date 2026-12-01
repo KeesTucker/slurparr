@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.1](https://github.com/KeesTucker/slurparr/compare/v1.5.0...v1.5.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* search songs by their own artist, put compilations last and clean spotify's names ([#22](https://github.com/KeesTucker/slurparr/issues/22)) ([9288354](https://github.com/KeesTucker/slurparr/commit/9288354e2a73d6b2470928121b7cfcaf09fd9c47))
+
 ## [1.5.0](https://github.com/KeesTucker/slurparr/compare/v1.4.0...v1.5.0) (2026-12-01)
 
 
