@@ -42,7 +42,7 @@
 
 	<section>
 		<h2>Queue</h2>
-		<div id="queue" hx-get="/queue" hx-trigger="load, every 3s, queue-changed from:body"></div>
+		<div id="queue" hx-get="/queue" hx-trigger="load, every 3s, queue-changed from:body" hx-include="#queue-pages input"></div>
 	</section>
 
 	<section class="two">

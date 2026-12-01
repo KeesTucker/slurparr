@@ -152,6 +152,32 @@ func TestStateUpdatesNeverChangeOldCopies(t *testing.T) {
 	}
 }
 
+func TestRetryFailedSendsBackOnlyFailedJobs(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = store.Update(func(st State) State {
+		st = st.WithJob(Job{ID: "failed-1", Stage: StageFailed, Searches: 3, Note: "Nothing on Soulseek"})
+		st = st.WithJob(Job{ID: "failed-2", Stage: StageFailed})
+		return st.WithJob(Job{ID: "done", Stage: StageDone})
+	})
+	s := &Slurper{Store: store, Now: time.Now}
+	if err := s.RetryFailed(); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]Stage{"failed-1": StageFinding, "failed-2": StageFinding, "done": StageDone} {
+		job, _ := store.Get().Job(id)
+		if job.Stage != want {
+			t.Errorf("%s: %s, want %s", id, job.Stage, want)
+		}
+	}
+	retried, _ := store.Get().Job("failed-1")
+	if retried.Searches != 0 || retried.Note != "" {
+		t.Errorf("failed-1 kept %d searches and note %q", retried.Searches, retried.Note)
+	}
+}
+
 func TestSearchTextDropsFeatures(t *testing.T) {
 	job := Job{Tracks: []WantedTrack{{ArtistFolder: "Yung Kayo", Tags: tag.Tags{Title: "YEET (feat. Yeat)"}}}}
 	if got := searchText(job); got != "*ung *ayo yeet" {
