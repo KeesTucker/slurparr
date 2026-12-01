@@ -62,7 +62,7 @@
 {{define "job-name"}}
 <div class="grow">
 	<div class="title">{{.Title}}{{if .IsAlbum}} <span class="muted small">· album, {{trackCount .}} tracks</span>{{end}}</div>
-	<div class="muted small">{{.Artist}} · {{.From}}{{if .ShouldRate}} · ★★★★{{end}}{{with .Note}} · <em>{{.}}</em>{{end}}</div>
+	<div class="muted small">{{.Artist}} · {{.From}}{{if .ShouldRate}} · ★★★★{{end}}{{with .Note}} · <em>{{.}}</em>{{end}}{{with .NextSearch}}{{if not .IsZero}} · searching again {{until .}}{{end}}{{end}}</div>
 </div>
 {{end}}
 
@@ -93,7 +93,7 @@
 		<p class="small">Adopting: {{.Adopt.Checked}} of {{.Adopt.Total}} files checked, {{.Adopt.Moved}} moved.</p>
 		<div class="progress"><div style="width: {{share .Adopt.Checked .Adopt.Total}}%"></div></div>
 	{{else}}
-		<p class="muted small">Re-tags every file with MusicBrainz IDs from MusicBrainz and moves it into slurparr's folders. Files without IDs stay put.</p>
+		<p class="muted small">Re-tags every file from MusicBrainz and moves it into slurparr's folders. Files without MusicBrainz IDs are looked up by their title and artist; ones MusicBrainz doesn't know stay put.</p>
 		{{if not .Adopt.Finished.IsZero}}<p class="small">Last adopt {{ago .Adopt.Finished}}: {{.Adopt.Checked}} files, {{.Adopt.Moved}} moved, {{len .Adopt.Skipped}} skipped.</p>{{end}}
 		<button class="button outline small" hx-post="/library/adopt" hx-target="closest .card">Adopt the library</button>
 	{{end}}

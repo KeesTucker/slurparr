@@ -15,6 +15,40 @@ func recording(id, title, artist string, releases int) map[string]any {
 	}
 }
 
+// TestFindRecordingReadsSpotifysTitles uses what MusicBrainz answered for Gorillaz on 2026-12-02: Spotify's titles
+// carry features and " - Live from …", MusicBrainz's don't.
+func TestFindRecordingReadsSpotifysTitles(t *testing.T) {
+	var queries []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queries = append(queries, r.URL.Query().Get("query"))
+		_ = json.NewEncoder(w).Encode(map[string]any{"recordings": []any{
+			recording("aries", "Aries", "Gorillaz", 17),
+			recording("deja-vu-live", "Déjà vu (live from NW10)", "Gorillaz", 1),
+			recording("feel-good", "Feel Good Inc.", "Gorillaz", 90),
+			recording("feel-good-live", "Feel Good Inc. (live)", "Gorillaz", 3),
+		}})
+	}))
+	defer srv.Close()
+	c := New(srv.URL, nil)
+	for _, want := range []struct{ title, id string }{
+		{"Aries (feat. Peter Hook and Georgia)", "aries"},
+		{"Déjà Vu (feat. Alicai Harley) - Live from NW10", "deja-vu-live"},
+		{"Feel Good Inc. - 2005 Remaster", "feel-good"},
+		{"Feel Good Inc.", "feel-good"},
+	} {
+		found, err := c.FindRecording(t.Context(), "Gorillaz,Georgia", want.title)
+		if err != nil || found.ID != want.id {
+			t.Errorf("%s: found %q, %v; want %s", want.title, found.ID, err, want.id)
+		}
+	}
+	if _, err := c.FindRecording(t.Context(), "Gorillaz", "Feel Good Inc. - Live at the Apollo"); err == nil {
+		t.Error("a live take matched a recording with another name")
+	}
+	if queries[1] != `recording:"Déjà Vu" AND artist:"Gorillaz"` {
+		t.Errorf("searched %s", queries[1])
+	}
+}
+
 // TestSearchSongsPutsTheSongAboveMashups uses what MusicBrainz answered for
 // "charli xcx 360" on 2026-11-30, mashups and copies first.
 func TestSearchSongsPutsTheSongAboveMashups(t *testing.T) {

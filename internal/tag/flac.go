@@ -173,6 +173,10 @@ func readFLAC(data []byte) (IDs, error) {
 				ids.RecordingID = value
 			case "MUSICBRAINZ_ALBUMID":
 				ids.ReleaseID = value
+			case "TITLE":
+				ids.Title = value
+			case "ARTIST":
+				ids.Artist = value
 			}
 		}
 	}

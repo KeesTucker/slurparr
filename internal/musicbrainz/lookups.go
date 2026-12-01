@@ -3,6 +3,7 @@ package musicbrainz
 import (
 	"context"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,14 +25,15 @@ func (c *Client) SearchRecordings(ctx context.Context, query string, limit int) 
 // playlist names it, and returns the best match, or ErrNotFound. Of several
 // recordings with the name, the one on the most releases is the original.
 func (c *Client) FindRecording(ctx context.Context, artist, title string) (Recording, error) {
-	query := `recording:"` + luceneEscape(title) + `" AND artist:"` + luceneEscape(firstArtist(artist)) + `"`
+	spotify := readSpotifyTitle(title)
+	query := `recording:"` + luceneEscape(spotify.searchedFor) + `" AND artist:"` + luceneEscape(firstArtist(artist)) + `"`
 	found, err := c.SearchRecordings(ctx, query, 25)
 	if err != nil {
 		return Recording{}, err
 	}
 	var best Recording
 	for _, r := range found {
-		isSameTitle := words.Normalise(r.Title) == words.Normalise(title)
+		isSameTitle := spotify.isNamedBy(r.Title)
 		isSameArtist := strings.Contains(words.Normalise(r.Credits.String()), words.Normalise(firstArtist(artist)))
 		if isSameTitle && isSameArtist && (best.ID == "" || len(r.Releases) > len(best.Releases)) {
 			best = r
@@ -248,6 +250,37 @@ func TrackOf(r Release, recordingID string) (Medium, Track, bool) {
 		}
 	}
 	return Medium{}, Track{}, false
+}
+
+// spotifyTitle is a Spotify title and the MusicBrainz titles it matches. Spotify puts features and versions in the
+// title ("Aries (feat. Peter Hook and Georgia)", "Déjà Vu - Live from NW10"), where MusicBrainz credits features as
+// artists and puts versions in brackets ("Déjà vu (live from NW10)").
+type spotifyTitle struct {
+	// searchedFor is the title before any version, without features.
+	searchedFor string
+	matches     map[string]bool
+}
+
+// featureCredit is a bracketed feature in a title: "(feat. Georgia)", "[with Drake]".
+var featureCredit = regexp.MustCompile(`(?i)\s*[(\[](feat\.?|ft\.?|featuring|with)\s[^)\]]*[)\]]`)
+
+func readSpotifyTitle(title string) spotifyTitle {
+	withoutFeatures := strings.TrimSpace(featureCredit.ReplaceAllString(title, ""))
+	base, version, hasVersion := strings.Cut(withoutFeatures, " - ")
+	if strings.TrimSpace(base) == "" {
+		base, hasVersion = withoutFeatures, false
+	}
+	matches := map[string]bool{words.Normalise(title): true, words.Normalise(withoutFeatures): true}
+	// A remaster is the same recording, so MusicBrainz names it plainly. A live take or a remix is its own recording.
+	isRemaster := hasVersion && strings.Contains(strings.ToLower(version), "remaster")
+	if isRemaster {
+		matches[words.Normalise(base)] = true
+	}
+	return spotifyTitle{searchedFor: base, matches: matches}
+}
+
+func (t spotifyTitle) isNamedBy(musicBrainzTitle string) bool {
+	return t.matches[words.Normalise(musicBrainzTitle)]
 }
 
 // firstArtist drops the featured artists Spotify lists after a comma.

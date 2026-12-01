@@ -69,7 +69,7 @@ func TestWriteThenReadFLAC(t *testing.T) {
 		t.Error("the uploader's comment is still there")
 	}
 	ids, err := Read(path)
-	if err != nil || ids != (IDs{"rec-id", "release-id"}) {
+	if err != nil || ids != (IDs{RecordingID: "rec-id", ReleaseID: "release-id", Title: "YEET (feat. Yeat)", Artist: "Yung Kayo feat. Yeat"}) {
 		t.Errorf("Read = %+v, %v", ids, err)
 	}
 }
@@ -86,7 +86,7 @@ func TestWriteThenReadMP3(t *testing.T) {
 		}
 	}
 	ids, err := Read(path)
-	if err != nil || ids != (IDs{"rec-id", "release-id"}) {
+	if err != nil || ids != (IDs{RecordingID: "rec-id", ReleaseID: "release-id", Title: "YEET (feat. Yeat)", Artist: "Yung Kayo feat. Yeat"}) {
 		t.Errorf("Read = %+v, %v", ids, err)
 	}
 }
@@ -106,6 +106,29 @@ func TestRewriteKeepsCoverWhenNoneGiven(t *testing.T) {
 		data, _ := os.ReadFile(path)
 		if !containsBytes(data, []byte("fake jpeg")) {
 			t.Errorf("%s: the cover went", ext)
+		}
+	}
+}
+
+// TestReadsTheNamesOfFilesTaggedElsewhere reads an uploader's title, so adopt can look the file up.
+func TestReadsTheNamesOfFilesTaggedElsewhere(t *testing.T) {
+	for _, ext := range []string{"flac", "mp3"} {
+		ids, err := Read(makeAudio(t, ext))
+		if err != nil || ids.Title != "uploader's title" || ids.HasMusicBrainzIDs() {
+			t.Errorf("%s: %+v, %v", ext, ids, err)
+		}
+	}
+}
+
+func TestTextFramesKeepTheirAccents(t *testing.T) {
+	for name, body := range map[string][]byte{
+		"latin-1":  {0, 'D', 0xe9, 'j', 0xe0, ' ', 'V', 'u'},
+		"utf-16":   append([]byte{1, 0xff, 0xfe}, 'D', 0, 0xe9, 0, 'j', 0, 0xe0, 0, ' ', 0, 'V', 0, 'u', 0),
+		"utf-16be": {2, 0, 'D', 0, 0xe9, 0, 'j', 0, 0xe0, 0, ' ', 0, 'V', 0, 'u'},
+		"utf-8":    append([]byte{3}, "Déjà Vu\x00"...),
+	} {
+		if got := textFrame(body); got != "Déjà Vu" {
+			t.Errorf("%s: %q", name, got)
 		}
 	}
 }

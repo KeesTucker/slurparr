@@ -65,6 +65,7 @@ func (s *Slurper) Run(ctx context.Context) {
 	for {
 		s.syncPlaylists(ctx)
 		s.syncLikedSongs(ctx)
+		s.searchAgainWhereDue()
 		isSweepDue := s.Now().Sub(lastSweep) > sweepEvery
 		if isSweepDue {
 			lastSweep = s.Now()
