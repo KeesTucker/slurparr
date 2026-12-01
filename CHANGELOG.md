@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.6.0](https://github.com/KeesTucker/slurparr/compare/v1.5.3...v1.6.0) (2026-12-01)
+
+
+### Features
+
+* fold queue sections and search the library from the top bar ([#29](https://github.com/KeesTucker/slurparr/issues/29)) ([bcd6349](https://github.com/KeesTucker/slurparr/commit/bcd63496f644e204cef5591fc3f0b33d246f29b2))
+
+
+### Bug Fixes
+
+* find a track in plex by its longest word when the title is spelled differently, and give up after an hour ([#28](https://github.com/KeesTucker/slurparr/issues/28)) ([a362582](https://github.com/KeesTucker/slurparr/commit/a362582e4f3d030963615a80bedd746493426f2d))
+
 ## [1.5.3](https://github.com/KeesTucker/slurparr/compare/v1.5.2...v1.5.3) (2026-12-01)
 
 
