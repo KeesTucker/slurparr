@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0](https://github.com/KeesTucker/slurparr/compare/v1.1.2...v1.2.0) (2026-12-01)
+
+
+### Features
+
+* retry all failed jobs and page through the queue's lists ([#12](https://github.com/KeesTucker/slurparr/issues/12)) ([612a8e4](https://github.com/KeesTucker/slurparr/commit/612a8e483b329fe599e06bae271b9ca5525c996a))
+
 ## [1.1.2](https://github.com/KeesTucker/slurparr/compare/v1.1.1...v1.1.2) (2026-11-30)
 
 
