@@ -19,4 +19,8 @@ without asking Kees.
   it once and the refresh token lives in the state. The Spotify app needs
   `SPOTIFY_REDIRECT_URL` (the page's `/spotify/callback`) listed as a
   redirect URI.
+- Downloads are checked by sound before filing (`internal/acoustid`, with
+  `ACOUSTID_API_KEY`): a file AcoustID knows as another song drops its
+  folder. The image carries chromaprint's static `fpcalc`, pinned in the
+  Dockerfile.
 - Lint with `golangci-lint run ./...`; tests need ffmpeg.

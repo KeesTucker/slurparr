@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/KeesTucker/slurparr/internal/acoustid"
 	"github.com/KeesTucker/slurparr/internal/library"
 	"github.com/KeesTucker/slurparr/internal/listenbrainz"
 	"github.com/KeesTucker/slurparr/internal/musicbrainz"
@@ -34,7 +35,7 @@ type Config struct {
 	SearchGap time.Duration
 }
 
-// Slurper moves jobs along. Plex, ListenBrainz and Spotify are nil when not set up.
+// Slurper moves jobs along. Plex, ListenBrainz, Spotify and AcoustID are nil when not set up.
 type Slurper struct {
 	Store        *Store
 	Library      *library.Library
@@ -43,6 +44,7 @@ type Slurper struct {
 	Plex         *plex.Client
 	ListenBrainz *listenbrainz.Client
 	Spotify      *spotify.Client
+	AcoustID     *acoustid.Client
 	Config       Config
 	Log          *slog.Logger
 	Now          func() time.Time

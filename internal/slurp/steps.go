@@ -321,6 +321,9 @@ func (s *Slurper) file(ctx context.Context, job Job) Job {
 	if !haveAllArrived {
 		return job.moveTo(StageDownloading, "the downloaded files went missing", now)
 	}
+	if why, isAnotherSong := s.anotherSongAmong(ctx, job, arrived); isAnotherSong {
+		return s.dropFolder(job, why)
+	}
 	tracks := append([]WantedTrack(nil), job.Tracks...)
 	folders := map[string]bool{}
 	for i, f := range files {
