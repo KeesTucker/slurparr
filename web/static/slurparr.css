@@ -133,6 +133,15 @@ main.wrap { padding-top: 1.5rem; padding-bottom: 4rem; }
 
 .pager { display: flex; align-items: center; justify-content: center; gap: .75rem; margin-top: .5rem; }
 
+.queue-section > summary { list-style: none; cursor: pointer; }
+.queue-section > summary::-webkit-details-marker { display: none; }
+.queue-section > summary h4::before { content: "▸"; display: inline-block; width: 1em; transition: transform .15s; }
+.queue-section[open] > summary h4::before { transform: rotate(90deg); }
+.queue-section > summary h4.with-action { justify-content: flex-start; gap: .25rem; }
+.queue-section > summary h4.with-action .button { margin-left: auto; }
+
+.song-actions { display: flex; gap: .4rem; flex-wrap: wrap; justify-content: flex-end; }
+
 .progress { width: 7rem; height: .4rem; border-radius: 999px; background: var(--hover); overflow: hidden; }
 .progress div { height: 100%; background: var(--moss-500); transition: width .4s; }
 .card > .progress { width: 100%; margin: .5rem 0; }

@@ -63,6 +63,7 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.HandleFunc("POST /jobs/retry-waiting", s.retryWaiting)
 	mux.HandleFunc("GET /library/songs", s.librarySongs)
 	mux.HandleFunc("POST /library/wrong-song", s.wrongSong)
+	mux.HandleFunc("POST /library/delete", s.deleteSong)
 	mux.HandleFunc("GET /spotify", s.spotify)
 	mux.HandleFunc("GET /spotify/link", s.linkSpotify)
 	mux.HandleFunc("GET /spotify/callback", s.spotifyCallback)
@@ -109,6 +110,10 @@ type songResult struct {
 func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
 	kind := r.URL.Query().Get("kind")
+	if kind == "library" {
+		s.render(w, "library-songs", s.findInLibrary(query))
+		return
+	}
 	results := searchResults{Kind: kind, Query: query}
 	if query == "" {
 		s.render(w, "results", results)
@@ -308,12 +313,23 @@ type librarySong struct {
 }
 
 func (s *Server) librarySongs(w http.ResponseWriter, r *http.Request) {
-	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	s.render(w, "library-songs", s.findInLibrary(strings.TrimSpace(r.URL.Query().Get("q"))))
+}
+
+func (s *Server) findInLibrary(query string) librarySongsView {
 	view := librarySongsView{Query: query}
 	for _, song := range s.Slurper.Library.Search(query) {
 		view.Songs = append(view.Songs, librarySong{song.Path, song.RelativePath(s.Slurper.Library.Root), song.Title, song.Artist})
 	}
-	s.render(w, "library-songs", view)
+	return view
+}
+
+func (s *Server) deleteSong(w http.ResponseWriter, r *http.Request) {
+	if err := s.Slurper.DeleteSong(r.Context(), r.FormValue("path")); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.render(w, "added", "Deleted")
 }
 
 func (s *Server) wrongSong(w http.ResponseWriter, r *http.Request) {

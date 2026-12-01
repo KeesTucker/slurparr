@@ -189,6 +189,33 @@ func TestWrongSongDeletesTheFileAndSearchesAgainWithoutItsFolder(t *testing.T) {
 	}
 }
 
+func TestDeleteSongDeletesWithoutGettingItAgain(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("no ffmpeg")
+	}
+	libraryDir := t.TempDir()
+	filed := filepath.Join(libraryDir, "Gorillaz", "Aries.flac")
+	_ = os.MkdirAll(filepath.Dir(filed), 0o755)
+	out, err := exec.CommandContext(t.Context(), "ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc", "-t", "1",
+		"-metadata", "title=Aries", "-metadata", "artist=Gorillaz", filed).CombinedOutput()
+	if err != nil {
+		t.Fatalf("ffmpeg: %v: %s", err, out)
+	}
+	lib := library.New(libraryDir)
+	_, _ = lib.Index()
+	store, _ := OpenStore(filepath.Join(t.TempDir(), "state.json"))
+	s := &Slurper{Store: store, Library: lib, Log: slog.New(slog.DiscardHandler), Now: time.Now}
+	if err := s.DeleteSong(t.Context(), filed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filed); !os.IsNotExist(err) {
+		t.Error("the file is still there")
+	}
+	if jobs := store.Get().Jobs; len(jobs) != 0 {
+		t.Errorf("queued %d jobs, want none", len(jobs))
+	}
+}
+
 func TestWrongSongQueuesAFileNoJobFiled(t *testing.T) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("no ffmpeg")

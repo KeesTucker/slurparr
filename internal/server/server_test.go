@@ -115,13 +115,15 @@ func TestPagesRender(t *testing.T) {
 		t.Fatal(err)
 	}
 	for path, want := range map[string]string{
-		"/":                     "slurparr",
-		"/queue":                "Pick a folder",
-		"/jobs/choosing/choose": "01 - x.flac",
-		"/library":              "Library",
-		"/spotify":              "SPOTIFY_CLIENT_ID",
-		"/library/songs?q=zzz":  "Nothing in the library matches",
-		"/static/htmx.min.js":   "htmx",
+		"/":                          "slurparr",
+		"/queue":                     "Pick a folder",
+		"/jobs/choosing/choose":      "01 - x.flac",
+		"/library":                   "Library",
+		"/spotify":                   "SPOTIFY_CLIENT_ID",
+		"/library/songs?q=zzz":       "Nothing in the library matches",
+		"/search?kind=library&q=zzz": "Nothing in the library matches",
+		"/static/htmx.min.js":        "htmx",
+		"/static/sections.js":        "folded-sections",
 	} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))

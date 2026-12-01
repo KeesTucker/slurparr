@@ -7,9 +7,11 @@
 </div>
 {{if not (or .Choosing .Active.Jobs .Failed.Jobs .Done.Jobs)}}<p class="empty card">Nothing queued. Search for something above.</p>{{end}}
 
+{{/* Each section folds; sections.js keeps it as Kees left it across the 3 s refresh, and starts Done folded. */}}
 {{if .Choosing}}
-<h4 class="with-action">Waiting for you
-	<button class="button ghost small" hx-post="/jobs/retry-waiting" hx-target="#queue">Retry all</button></h4>
+<details class="queue-section" data-section="waiting" open>
+<summary><h4 class="with-action">Waiting for you {{len .Choosing}}
+	<button class="button ghost small" hx-post="/jobs/retry-waiting" hx-target="#queue">Retry all</button></h4></summary>
 <ul class="rows card">{{range .Choosing}}
 	<li class="row">
 		{{template "job-name" .}}
@@ -18,10 +20,12 @@
 		<button class="button outline small" hx-post="/jobs/{{.ID}}/retry" hx-target="#queue">Retry</button>
 		<button class="button ghost small" hx-post="/jobs/{{.ID}}/remove" hx-target="#queue">Drop</button>
 	</li>{{end}}
-</ul>{{end}}
+</ul>
+</details>{{end}}
 
 {{if .Active.Jobs}}
-<h4>Working on {{.Active.Count}}</h4>
+<details class="queue-section" data-section="active" open>
+<summary><h4>Working on {{.Active.Count}}</h4></summary>
 <ul class="rows card">{{range .Active.Jobs}}
 	<li class="row">
 		{{template "job-name" .}}
@@ -30,28 +34,33 @@
 		{{end}}
 		<span class="badge {{.Stage}}">{{stageLabel .Stage}}</span>
 	</li>{{end}}
-</ul>{{template "pager" .Active}}{{end}}
+</ul>{{template "pager" .Active}}
+</details>{{end}}
 
 {{if .Failed.Jobs}}
-<h4 class="with-action">Failed {{.Failed.Count}}
-	<button class="button ghost small" hx-post="/jobs/retry-failed" hx-target="#queue">Retry all</button></h4>
+<details class="queue-section" data-section="failed" open>
+<summary><h4 class="with-action">Failed {{.Failed.Count}}
+	<button class="button ghost small" hx-post="/jobs/retry-failed" hx-target="#queue">Retry all</button></h4></summary>
 <ul class="rows card">{{range .Failed.Jobs}}
 	<li class="row">
 		{{template "job-name" .}}
 		<button class="button outline small" hx-post="/jobs/{{.ID}}/retry" hx-target="#queue">Retry</button>
 		<button class="button ghost small" hx-post="/jobs/{{.ID}}/remove" hx-target="#queue">Drop</button>
 	</li>{{end}}
-</ul>{{template "pager" .Failed}}{{end}}
+</ul>{{template "pager" .Failed}}
+</details>{{end}}
 
 {{if .Done.Jobs}}
-<h4 class="with-action">Done {{.Done.Count}}
-	<button class="button ghost small" hx-post="/jobs/clear-done" hx-target="#queue">Clear</button></h4>
+<details class="queue-section" data-section="done" open>
+<summary><h4 class="with-action">Done {{.Done.Count}}
+	<button class="button ghost small" hx-post="/jobs/clear-done" hx-target="#queue">Clear</button></h4></summary>
 <ul class="rows card">{{range .Done.Jobs}}
 	<li class="row">
 		{{template "job-name" .}}
 		<span class="muted small">{{ago .Changed}}</span>
 	</li>{{end}}
-</ul>{{template "pager" .Done}}{{end}}
+</ul>{{template "pager" .Done}}
+</details>{{end}}
 {{end}}
 
 {{define "pager"}}{{if gt .PageCount 1}}
