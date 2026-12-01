@@ -16,6 +16,7 @@ import (
 	"github.com/KeesTucker/slurparr/internal/listenbrainz"
 	"github.com/KeesTucker/slurparr/internal/musicbrainz"
 	"github.com/KeesTucker/slurparr/internal/slskd"
+	"github.com/KeesTucker/slurparr/internal/spotify"
 	"github.com/KeesTucker/slurparr/internal/tag"
 )
 
@@ -248,6 +249,49 @@ func TestOwnPlaylistsSyncAgainWhenChanged(t *testing.T) {
 	}
 	if !sawToken {
 		t.Error("the token wasn't sent")
+	}
+}
+
+func TestLikedSongsAreNotQueuedAgainOnceCleared(t *testing.T) {
+	liked := []string{"spotify:track:1"}
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/token":
+			_, _ = io.WriteString(w, `{"access_token": "access"}`)
+		case "/v1/me/tracks":
+			var items []map[string]any
+			for _, uri := range liked {
+				items = append(items, map[string]any{"track": map[string]any{"name": uri, "uri": uri,
+					"album": map[string]string{"name": "a"}, "artists": []map[string]string{{"name": "Yeat"}}}})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
+		}
+	}))
+	defer api.Close()
+	client := spotify.New("app", "shh", "https://slurp.example/spotify/callback", api.Client())
+	client.AccountsURL, client.APIURL = api.URL, api.URL
+	store, _ := OpenStore(filepath.Join(t.TempDir(), "state.json"))
+	_ = store.Update(func(st State) State { st.Spotify.RefreshToken = "refresh"; return st })
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	s := &Slurper{Store: store, Spotify: client, Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return now }}
+	sync := func() int {
+		now = now.Add(2 * time.Hour)
+		s.syncLikedSongs(t.Context())
+		return len(store.Get().Jobs)
+	}
+	if got := sync(); got != 1 {
+		t.Fatalf("first sync queued %d", got)
+	}
+	if job := store.Get().Jobs[0]; job.From != FromLikedSongs || !job.ShouldRate {
+		t.Errorf("job from %q, rated %v", job.From, job.ShouldRate)
+	}
+	_ = store.Update(func(st State) State { st.Jobs = nil; return st })
+	liked = []string{"spotify:track:2", "spotify:track:1"}
+	if got := sync(); got != 1 {
+		t.Errorf("after clearing, %d jobs, want only the newly liked song", got)
+	}
+	if problem := store.Get().Spotify.Problem; problem != "" {
+		t.Errorf("sync problem %q", problem)
 	}
 }
 

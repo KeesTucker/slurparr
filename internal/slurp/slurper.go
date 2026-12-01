@@ -15,6 +15,7 @@ import (
 	"github.com/KeesTucker/slurparr/internal/musicbrainz"
 	"github.com/KeesTucker/slurparr/internal/plex"
 	"github.com/KeesTucker/slurparr/internal/slskd"
+	"github.com/KeesTucker/slurparr/internal/spotify"
 )
 
 // Config is where things are, as slurparr's container sees them.
@@ -33,7 +34,7 @@ type Config struct {
 	SearchGap time.Duration
 }
 
-// Slurper moves jobs along. Plex and ListenBrainz are nil when not set up.
+// Slurper moves jobs along. Plex, ListenBrainz and Spotify are nil when not set up.
 type Slurper struct {
 	Store        *Store
 	Library      *library.Library
@@ -41,6 +42,7 @@ type Slurper struct {
 	Slskd        *slskd.Client
 	Plex         *plex.Client
 	ListenBrainz *listenbrainz.Client
+	Spotify      *spotify.Client
 	Config       Config
 	Log          *slog.Logger
 	Now          func() time.Time
@@ -62,6 +64,7 @@ func (s *Slurper) Run(ctx context.Context) {
 	var lastSweep time.Time
 	for {
 		s.syncPlaylists(ctx)
+		s.syncLikedSongs(ctx)
 		isSweepDue := s.Now().Sub(lastSweep) > sweepEvery
 		if isSweepDue {
 			lastSweep = s.Now()

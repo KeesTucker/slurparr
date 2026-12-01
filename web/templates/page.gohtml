@@ -46,15 +46,7 @@
 	</section>
 
 	<section class="two">
-		<div class="card pad">
-			<h3>Liked songs</h3>
-			<p class="muted small">Upload <code>YourLibrary.json</code> from Spotify's account data export. Each liked song is downloaded and gets four stars in Plexamp.</p>
-			<form hx-post="/liked-songs" hx-encoding="multipart/form-data" hx-target="#imported">
-				<input type="file" name="library" accept=".json,application/json">
-				<button class="button">Import</button>
-			</form>
-			<div id="imported"></div>
-		</div>
+		<div class="card pad" hx-get="/spotify" hx-trigger="load, every 30s"></div>
 		<div class="card pad" hx-get="/library" hx-trigger="load, every 5s"></div>
 	</section>
 </main>
@@ -69,4 +61,18 @@
 
 {{define "added"}}<span class="badge">{{.}}</span>{{end}}
 
-{{define "imported"}}<p class="small">{{.Liked}} liked songs, {{.Added}} new to the queue.</p>{{end}}
+{{define "spotify"}}
+<h3>Liked songs</h3>
+<p class="muted small">Every song you like on Spotify is downloaded and gets four stars in Plexamp, checked each hour.</p>
+{{if not .IsSetUp}}
+	<p class="small">Set <code>SPOTIFY_CLIENT_ID</code>, <code>SPOTIFY_CLIENT_SECRET</code> and <code>SPOTIFY_REDIRECT_URL</code> from a Spotify app to link an account.</p>
+{{else if not .IsLinked}}
+	<a class="button" href="/spotify/link">Link Spotify</a>
+	{{if .Problem}}<p class="small">{{.Problem}}</p>{{end}}
+{{else}}
+	<p class="small">{{.Seen}} liked songs seen{{if not .SyncedAt.IsZero}}, last checked {{.SyncedAt.Format "Jan 2 15:04"}}{{end}}.</p>
+	{{if .Problem}}<p class="small">The last check failed: {{.Problem}}</p>{{end}}
+	<button class="button" hx-post="/spotify/sync" hx-target="closest .card">Check now</button>
+	<button class="button" hx-post="/spotify/unlink" hx-target="closest .card">Unlink</button>
+{{end}}
+{{end}}

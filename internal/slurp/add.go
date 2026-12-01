@@ -25,18 +25,15 @@ func (s *Slurper) AddAlbum(releaseGroupID, title, artist string) (Job, error) {
 	return s.addUnlessQueued(job, func(j Job) bool { return j.ReleaseGroupID == releaseGroupID })
 }
 
-// ImportLikedSongs queues every liked song not queued before, to be rated
-// four stars. It returns how many were new.
-func (s *Slurper) ImportLikedSongs(tracks []spotify.Track) (int, error) {
+// queueLikedSongs queues every liked song not queued before, to be rated
+// four stars, and marks them seen. It returns how many were new.
+func (s *Slurper) queueLikedSongs(tracks []spotify.Track) (int, error) {
 	added := 0
+	known := s.knownLikedSongs()
 	err := s.Store.Update(func(st State) State {
-		known := map[string]bool{}
-		for _, j := range st.Jobs {
-			if j.Lookup != nil {
-				known[j.Lookup.SpotifyURI] = true
-			}
-		}
+		uris := make([]string, 0, len(tracks))
 		for _, t := range tracks {
+			uris = append(uris, t.URI)
 			if known[t.URI] {
 				continue
 			}
@@ -47,6 +44,7 @@ func (s *Slurper) ImportLikedSongs(tracks []spotify.Track) (int, error) {
 			st = st.WithJob(job)
 			added++
 		}
+		st.Spotify = st.Spotify.withSeen(uris)
 		return st
 	})
 	return added, err

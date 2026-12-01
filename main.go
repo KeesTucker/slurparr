@@ -23,6 +23,7 @@ import (
 	"github.com/KeesTucker/slurparr/internal/server"
 	"github.com/KeesTucker/slurparr/internal/slskd"
 	"github.com/KeesTucker/slurparr/internal/slurp"
+	"github.com/KeesTucker/slurparr/internal/spotify"
 	"github.com/KeesTucker/slurparr/web"
 )
 
@@ -68,6 +69,10 @@ func run(log *slog.Logger) error {
 	if slurper.Config.ListenBrainzUser != "" {
 		slurper.ListenBrainz = listenbrainz.New("https://api.listenbrainz.org", nil).WithToken(os.Getenv("LISTENBRAINZ_TOKEN"))
 	}
+	// The redirect URL must be listed on the Spotify app, as the page's own /spotify/callback.
+	if id, secret, redirectURL := os.Getenv("SPOTIFY_CLIENT_ID"), os.Getenv("SPOTIFY_CLIENT_SECRET"), os.Getenv("SPOTIFY_REDIRECT_URL"); id != "" && secret != "" && redirectURL != "" {
+		slurper.Spotify = spotify.New(id, secret, redirectURL, nil)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -90,7 +95,7 @@ func run(log *slog.Logger) error {
 			stop()
 		}
 	}()
-	log.Info("starting", "addr", srv.Addr, "plex", slurper.Plex != nil, "listenbrainz", slurper.Config.ListenBrainzUser)
+	log.Info("starting", "addr", srv.Addr, "plex", slurper.Plex != nil, "listenbrainz", slurper.Config.ListenBrainzUser, "spotify", slurper.Spotify != nil)
 	slurper.Run(ctx)
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

@@ -14,4 +14,9 @@ without asking Kees.
   `Store.UpdateJob` with a new copy, never in place.
 - Only Spotify liked songs are rated (`Job.ShouldRate`). Weekly playlists and
   searches never are.
+- Liked songs come from Spotify's Web API, read hourly (`internal/spotify`).
+  Reading a library needs the user's login, so the page's Link Spotify runs
+  it once and the refresh token lives in the state. The Spotify app needs
+  `SPOTIFY_REDIRECT_URL` (the page's `/spotify/callback`) listed as a
+  redirect URI.
 - Lint with `golangci-lint run ./...`; tests need ffmpeg.
