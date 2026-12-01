@@ -3,11 +3,12 @@ package musicbrainz
 import (
 	"context"
 	"net/url"
-	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/KeesTucker/slurparr/internal/spotify"
 	"github.com/KeesTucker/slurparr/internal/words"
 )
 
@@ -25,15 +26,15 @@ func (c *Client) SearchRecordings(ctx context.Context, query string, limit int) 
 // playlist names it, and returns the best match, or ErrNotFound. Of several
 // recordings with the name, the one on the most releases is the original.
 func (c *Client) FindRecording(ctx context.Context, artist, title string) (Recording, error) {
-	spotify := readSpotifyTitle(title)
-	query := `recording:"` + luceneEscape(spotify.searchedFor) + `" AND artist:"` + luceneEscape(firstArtist(artist)) + `"`
+	spotifyName := readSpotifyTitle(title)
+	query := `recording:"` + luceneEscape(spotifyName.searchedFor) + `" AND artist:"` + luceneEscape(firstArtist(artist)) + `"`
 	found, err := c.SearchRecordings(ctx, query, 25)
 	if err != nil {
 		return Recording{}, err
 	}
 	var best Recording
 	for _, r := range found {
-		isSameTitle := spotify.isNamedBy(r.Title)
+		isSameTitle := spotifyName.isNamedBy(r.Title)
 		isSameArtist := strings.Contains(words.Normalise(r.Credits.String()), words.Normalise(firstArtist(artist)))
 		if isSameTitle && isSameArtist && (best.ID == "" || len(r.Releases) > len(best.Releases)) {
 			best = r
@@ -201,6 +202,9 @@ var primaryRank = map[string]int{"Album": 0, "EP": 1, "Single": 2}
 
 func pickRelease(releases []Release) Release {
 	rank := func(r Release) []int {
+		// A compilation goes last of all: it files the song under Various Artists, and Soulseek is full of other
+		// songs on other compilations with the same name.
+		isCompilation := slices.Contains(r.ReleaseGroup.SecondaryTypes, "Compilation")
 		isOfficial := r.Status == "Official"
 		isStudio := len(r.ReleaseGroup.SecondaryTypes) == 0
 		primary, isKnownType := primaryRank[r.ReleaseGroup.PrimaryType]
@@ -208,7 +212,7 @@ func pickRelease(releases []Release) Release {
 			primary = 3
 		}
 		isDigital := len(r.Media) > 0 && r.Media[0].Format == "Digital Media"
-		return []int{boolRank(isOfficial), boolRank(isStudio), primary, boolRank(r.Date != ""), dateRank(r.Date), boolRank(isDigital)}
+		return []int{boolRank(!isCompilation), boolRank(isOfficial), boolRank(isStudio), primary, boolRank(r.Date != ""), dateRank(r.Date), boolRank(isDigital)}
 	}
 	sorted := append([]Release(nil), releases...)
 	sort.SliceStable(sorted, func(i, j int) bool {
@@ -261,20 +265,17 @@ type spotifyTitle struct {
 	matches     map[string]bool
 }
 
-// featureCredit is a bracketed feature in a title: "(feat. Georgia)", "[with Drake]".
-var featureCredit = regexp.MustCompile(`(?i)\s*[(\[](feat\.?|ft\.?|featuring|with)\s[^)\]]*[)\]]`)
-
 func readSpotifyTitle(title string) spotifyTitle {
-	withoutFeatures := strings.TrimSpace(featureCredit.ReplaceAllString(title, ""))
-	base, version, hasVersion := strings.Cut(withoutFeatures, " - ")
+	withoutFeatures := spotify.WithoutFeatures(title)
+	base, _, _ := strings.Cut(withoutFeatures, " - ")
 	if strings.TrimSpace(base) == "" {
-		base, hasVersion = withoutFeatures, false
+		base = withoutFeatures
 	}
-	matches := map[string]bool{words.Normalise(title): true, words.Normalise(withoutFeatures): true}
-	// A remaster is the same recording, so MusicBrainz names it plainly. A live take or a remix is its own recording.
-	isRemaster := hasVersion && strings.Contains(strings.ToLower(version), "remaster")
-	if isRemaster {
-		matches[words.Normalise(base)] = true
+	// PlainTitle drops only edition notes: a remaster is the same recording, a live take or a remix its own.
+	matches := map[string]bool{
+		words.Normalise(title):                     true,
+		words.Normalise(withoutFeatures):           true,
+		words.Normalise(spotify.PlainTitle(title)): true,
 	}
 	return spotifyTitle{searchedFor: base, matches: matches}
 }
@@ -283,10 +284,9 @@ func (t spotifyTitle) isNamedBy(musicBrainzTitle string) bool {
 	return t.matches[words.Normalise(musicBrainzTitle)]
 }
 
-// firstArtist drops the featured artists Spotify lists after a comma.
+// firstArtist is the main artist of Spotify's artist string, without the ones it joined on.
 func firstArtist(artist string) string {
-	first, _, _ := strings.Cut(artist, ",")
-	return first
+	return spotify.MainArtist(artist)
 }
 
 func luceneEscape(s string) string {

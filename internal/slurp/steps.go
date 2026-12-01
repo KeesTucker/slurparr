@@ -123,7 +123,7 @@ func (s *Slurper) search(ctx context.Context, job Job) Job {
 	wants := make([]match.Want, 0, len(missing))
 	for _, i := range missing {
 		t := job.Tracks[i]
-		wants = append(wants, match.Want{Artist: t.ArtistFolder, Title: t.Tags.Title, Album: t.Tags.Album, Number: t.Tags.TrackNumber, LengthSeconds: t.LengthSeconds})
+		wants = append(wants, match.Want{Artist: artistOf(job, t), Title: t.Tags.Title, Album: t.Tags.Album, Number: t.Tags.TrackNumber, LengthSeconds: t.LengthSeconds})
 	}
 	responses, err := s.Slskd.Search(ctx, searchText(job))
 	now := s.Now()
@@ -153,8 +153,19 @@ func (s *Slurper) search(ctx context.Context, job Job) Job {
 	if len(candidates) == 0 && isGivenUp {
 		return job.moveTo(StageFailed, "never turned up on Soulseek in 90 days", now)
 	}
-	if len(candidates) == 0 {
+	filesFound := 0
+	for _, r := range responses {
+		filesFound += len(r.Files)
+	}
+	if len(candidates) == 0 && filesFound == 0 {
 		return job.moveTo(StageFailed, noteNothingOnSoulseek, now)
+	}
+	if len(candidates) == 0 {
+		files := "files"
+		if filesFound == 1 {
+			files = "file"
+		}
+		return job.moveTo(StageFailed, fmt.Sprintf("%s %d %s, none of them the song in FLAC or MP3", noteSoulseekHad, filesFound, files), now)
 	}
 	job.Candidates = candidates[:min(len(candidates), 8)]
 	return job.moveTo(StageChoosing, "no sure match: pick a folder", now)
@@ -168,8 +179,17 @@ func searchText(job Job) string {
 	if job.IsAlbum() {
 		name = t.Tags.Album
 	}
-	artist := wildcardedWords(words.Split(t.ArtistFolder))
+	artist := wildcardedWords(words.Split(artistOf(job, t)))
 	return strings.Join(append(artist, words.Split(withoutFeatures(name))...), " ")
+}
+
+// artistOf is who to search and match a track by: the album's artist for an album, whose folders are named after
+// it, and the song's own artist for a song.
+func artistOf(job Job, t WantedTrack) string {
+	if job.IsAlbum() {
+		return t.ArtistFolder
+	}
+	return t.artistToSearchFor()
 }
 
 // wildcardedWords swaps each word's first letter for Soulseek's * wildcard.

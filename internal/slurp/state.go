@@ -9,6 +9,9 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/KeesTucker/slurparr/internal/spotify"
+	"github.com/KeesTucker/slurparr/internal/words"
 )
 
 // State is everything slurparr remembers. It's never changed in place: Store
@@ -30,8 +33,10 @@ type SpotifyLink struct {
 	RefreshToken string `json:"refreshToken,omitempty"`
 	// Seen are the liked songs ever queued, by Spotify URI, so clearing done
 	// jobs doesn't queue them again.
-	Seen     map[string]bool `json:"seen,omitempty"`
-	SyncedAt time.Time       `json:"syncedAt"`
+	Seen map[string]bool `json:"seen,omitempty"`
+	// SeenSongs are the same songs by likedSongKey, since Spotify links a single and its album version separately.
+	SeenSongs map[string]bool `json:"seenSongs,omitempty"`
+	SyncedAt  time.Time       `json:"syncedAt"`
 	// Problem is why the last sync failed, "" when it didn't.
 	Problem string `json:"problem,omitempty"`
 }
@@ -39,17 +44,28 @@ type SpotifyLink struct {
 // IsLinked says a Spotify account is linked.
 func (l SpotifyLink) IsLinked() bool { return l.RefreshToken != "" }
 
-// withSeen is l with uris marked as queued.
-func (l SpotifyLink) withSeen(uris []string) SpotifyLink {
-	seen := make(map[string]bool, len(l.Seen)+len(uris))
-	for uri := range l.Seen {
-		seen[uri] = true
-	}
-	for _, uri := range uris {
-		seen[uri] = true
-	}
-	l.Seen = seen
+// withSeen is l with uris and songs marked as queued.
+func (l SpotifyLink) withSeen(uris, songs []string) SpotifyLink {
+	l.Seen = withKeys(l.Seen, uris)
+	l.SeenSongs = withKeys(l.SeenSongs, songs)
 	return l
+}
+
+func withKeys(set map[string]bool, keys []string) map[string]bool {
+	next := make(map[string]bool, len(set)+len(keys))
+	for key := range set {
+		next[key] = true
+	}
+	for _, key := range keys {
+		next[key] = true
+	}
+	return next
+}
+
+// likedSongKey names a liked song by its main artist and plain title, so the single and the album version of a song
+// are one song.
+func likedSongKey(artist, title string) string {
+	return words.Normalise(spotify.MainArtist(artist)) + "|" + words.Normalise(spotify.PlainTitle(title))
 }
 
 // Job looks up the job with id.

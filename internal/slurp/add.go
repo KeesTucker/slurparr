@@ -1,6 +1,7 @@
 package slurp
 
 import (
+	"cmp"
 	"errors"
 	"slices"
 	"strings"
@@ -34,15 +35,18 @@ func (s *Slurper) queueLikedSongs(tracks []spotify.Track) (int, error) {
 	slices.SortStableFunc(oldestFirst, func(a, b spotify.Track) int { return a.LikedAt.Compare(b.LikedAt) })
 	added := 0
 	known := s.knownLikedSongs()
+	knownSongs := s.knownLikedSongKeys()
 	now := s.Now()
 	err := s.Store.Update(func(st State) State {
 		uris := make([]string, 0, len(oldestFirst))
+		songs := make([]string, 0, len(oldestFirst))
 		for _, t := range oldestFirst {
-			uris = append(uris, t.URI)
-			if known[t.URI] {
+			song := likedSongKey(t.Artist, t.Title)
+			uris, songs = append(uris, t.URI), append(songs, song)
+			if known[t.URI] || knownSongs[song] {
 				continue
 			}
-			known[t.URI] = true
+			known[t.URI], knownSongs[song] = true, true
 			// The jobs step in the order they were added, so each is a moment after the like before it.
 			job := newJob(FromLikedSongs, now.Add(time.Duration(added)*time.Millisecond))
 			job.Lookup = &Lookup{Artist: t.Artist, Title: t.Title, Album: t.Album, SpotifyURI: t.URI, LikedAt: t.LikedAt}
@@ -50,7 +54,7 @@ func (s *Slurper) queueLikedSongs(tracks []spotify.Track) (int, error) {
 			st = st.WithJob(job)
 			added++
 		}
-		st.Spotify = st.Spotify.withSeen(uris)
+		st.Spotify = st.Spotify.withSeen(uris, songs)
 		return st
 	})
 	return added, err
@@ -106,8 +110,16 @@ func (s *Slurper) RetryFailed() error {
 
 // sentBackToStart is the job searching again for the tracks it still lacks, or finding its tracks again if it has
 // none.
+//
+// A song with nothing filed is looked up again from scratch, so a retry picks up fixes to how songs are found on
+// MusicBrainz and which release they're filed under. An album keeps the tracks it has.
 func (j Job) sentBackToStart(now time.Time) Job {
 	j.Searches, j.Candidates, j.Download = 0, nil, nil
+	isSongWithNothingFiled := !j.IsAlbum() && len(j.missingTracks()) == len(j.Tracks)
+	if isSongWithNothingFiled {
+		j.Tracks = nil
+		return j.moveTo(StageFinding, "", now)
+	}
 	hasTracks := len(j.missingTracks()) > 0
 	if hasTracks {
 		return j.moveTo(StageSearching, "", now)
@@ -149,6 +161,10 @@ func wantedTrack(r musicbrainz.Release, m musicbrainz.Medium, t musicbrainz.Trac
 	if len(r.Credits) > 0 {
 		artistFolder = r.Credits[0].Artist.Name
 	}
+	songArtist := artistFolder
+	if len(credits) > 0 {
+		songArtist = cmp.Or(credits[0].Name, credits[0].Artist.Name)
+	}
 	return WantedTrack{
 		Tags: tag.Tags{
 			Title: t.Title, Artist: credits.String(), Artists: credits.Names(),
@@ -158,17 +174,21 @@ func wantedTrack(r musicbrainz.Release, m musicbrainz.Medium, t musicbrainz.Trac
 			ReleaseGroupID: r.ReleaseGroup.ID, ArtistIDs: credits.IDs(), AlbumArtistIDs: r.Credits.IDs(),
 		},
 		ArtistFolder:  artistFolder,
+		SongArtist:    songArtist,
 		LengthSeconds: (t.LengthMs + 500) / 1000,
 	}
 }
 
 // looseTrack is a song MusicBrainz doesn't know, tagged with Spotify's names.
 // Spotify joins several artists with commas; the first is the main one.
+// The title drops Spotify's features and edition notes, which uploaders rarely put in file names; the search and the
+// match use the artist before any "feat." or "&" Spotify joined on.
 func looseTrack(l Lookup) WantedTrack {
-	mainArtist, _, _ := strings.Cut(l.Artist, ",")
-	mainArtist = strings.TrimSpace(mainArtist)
+	firstListed, _, _ := strings.Cut(l.Artist, ",")
+	firstListed = strings.TrimSpace(firstListed)
 	return WantedTrack{
-		Tags:         tag.Tags{Title: l.Title, Artist: strings.ReplaceAll(l.Artist, ",", ", "), Album: l.Album, AlbumArtist: mainArtist},
-		ArtistFolder: mainArtist,
+		Tags:         tag.Tags{Title: spotify.PlainTitle(l.Title), Artist: strings.ReplaceAll(l.Artist, ",", ", "), Album: l.Album, AlbumArtist: firstListed},
+		ArtistFolder: firstListed,
+		SongArtist:   spotify.MainArtist(l.Artist),
 	}
 }

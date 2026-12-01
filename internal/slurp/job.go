@@ -5,6 +5,7 @@ package slurp
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"strings"
 	"time"
 
 	"github.com/KeesTucker/slurparr/internal/match"
@@ -78,14 +79,17 @@ const (
 	// searchAgainFor is how long the daily retry keeps looking. Some songs, like covers made for streaming, never
 	// reach Soulseek.
 	searchAgainFor = 90 * 24 * time.Hour
-	// noteNothingOnSoulseek is the failure the daily retry picks up.
+	// noteNothingOnSoulseek and noteSoulseekHad start the failures the daily retry picks up: no files at all, or
+	// files that weren't the song.
 	noteNothingOnSoulseek = "nothing on Soulseek"
+	noteSoulseekHad       = "Soulseek had"
 )
 
 // NextSearch is when the daily retry searches for the job again, zero for never. Jobs unfound before the retry
 // existed have no times yet, so they count from when they last changed.
 func (j Job) NextSearch() time.Time {
-	isUnfound := j.Stage == StageChoosing || j.Stage == StageFailed && j.Note == noteNothingOnSoulseek
+	isNotOnSoulseek := j.Note == noteNothingOnSoulseek || strings.HasPrefix(j.Note, noteSoulseekHad)
+	isUnfound := j.Stage == StageChoosing || j.Stage == StageFailed && isNotOnSoulseek
 	switch {
 	case !isUnfound:
 		return time.Time{}
@@ -132,11 +136,23 @@ type WantedTrack struct {
 	Tags tag.Tags `json:"tags"`
 	// ArtistFolder is the artist folder it's filed in: the release's main
 	// artist, without the features.
-	ArtistFolder  string `json:"artistFolder"`
+	ArtistFolder string `json:"artistFolder"`
+	// SongArtist is the song's own main artist, which a song is searched and matched by. On a compilation the
+	// folder is Various Artists, and searching that finds other songs with the name.
+	SongArtist    string `json:"songArtist,omitempty"`
 	LengthSeconds int    `json:"lengthSeconds"`
 	// Path is where it is in the library, once it's there.
 	Path    string `json:"path,omitempty"`
 	IsRated bool   `json:"isRated,omitempty"`
+}
+
+// artistToSearchFor is who a song is searched and matched by. Tracks found before SongArtist existed have only
+// their folder.
+func (t WantedTrack) artistToSearchFor() string {
+	if t.SongArtist != "" {
+		return t.SongArtist
+	}
+	return t.ArtistFolder
 }
 
 // Download is the folder being downloaded.

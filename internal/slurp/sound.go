@@ -36,7 +36,7 @@ func soundsLikeAnotherSong(want WantedTrack, soundsLike []acoustid.Recording) (a
 		return acoustid.Recording{}, false
 	}
 	wantedTitle := words.Set(withoutFeatures(want.Tags.Title))
-	wantedArtists := words.Set(want.Tags.Artist + " " + want.ArtistFolder)
+	wantedArtists := words.Set(want.Tags.Artist + " " + want.artistToSearchFor())
 	for _, r := range soundsLike {
 		isSameRecording := want.Tags.RecordingID != "" && r.ID == want.Tags.RecordingID
 		titleShare := words.ShareOfWordsIn(words.Split(withoutFeatures(r.Title)), wantedTitle)

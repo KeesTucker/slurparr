@@ -177,8 +177,9 @@ func TestWrongSongDeletesTheFileAndSearchesAgainWithoutItsFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := store.Get().Job(job.ID)
-	if got.Stage != StageSearching || len(got.Tried) != 1 || got.Tracks[0].Path != "" || got.Tracks[0].IsRated {
-		t.Errorf("stage %s, tried %v, track %+v", got.Stage, got.Tried, got.Tracks[0])
+	// It's looked up from scratch, so a wrong release (Killshot's compilation) is picked again under the new rules.
+	if got.Stage != StageFinding || len(got.Tried) != 1 || len(got.Tracks) != 0 {
+		t.Errorf("stage %s, tried %v, tracks %+v", got.Stage, got.Tried, got.Tracks)
 	}
 	if _, err := os.Stat(filed); !os.IsNotExist(err) {
 		t.Error("the wrong file is still there")
@@ -226,7 +227,7 @@ func TestRetryWaitingSendsOnlyWaitingJobsBack(t *testing.T) {
 	}
 	waiting, _ := store.Get().Job("waiting")
 	failed, _ := store.Get().Job("failed")
-	if waiting.Stage != StageSearching || len(waiting.Candidates) != 0 || failed.Stage != StageFailed {
+	if waiting.Stage != StageFinding || len(waiting.Candidates) != 0 || failed.Stage != StageFailed {
 		t.Errorf("waiting %s, failed %s", waiting.Stage, failed.Stage)
 	}
 }
@@ -293,6 +294,87 @@ func TestSoundsLikeAnotherSongOnlyWhenNothingItSoundsLikeIsTheTrack(t *testing.T
 		if _, isOther := soundsLikeAnotherSong(want, c.soundsLike); isOther != c.isOtherSong {
 			t.Errorf("%s: another song %v", name, isOther)
 		}
+	}
+}
+
+// TestASongOnACompilationIsSearchedByItsOwnArtist is Killshot: filed under Various Artists, it searched "various
+// artists killshot" and took a house track off another compilation.
+func TestASongOnACompilationIsSearchedByItsOwnArtist(t *testing.T) {
+	song := Job{Tracks: []WantedTrack{{Tags: tag.Tags{Title: "Killshot"}, ArtistFolder: "Various Artists", SongArtist: "Sad Night Dynamite"}}}
+	if got := searchText(song); got != "*ad *ight *ynamite killshot" {
+		t.Errorf("searched %q", got)
+	}
+	album := Job{ReleaseGroupID: "rg", Tracks: []WantedTrack{{Tags: tag.Tags{Album: "100 Greatest 2020 Songs"}, ArtistFolder: "Various Artists", SongArtist: "Sad Night Dynamite"}}}
+	if got := searchText(album); got != "*arious *rtists 100 greatest 2020 songs" {
+		t.Errorf("an album searched %q", got)
+	}
+}
+
+func TestLooseTracksDropSpotifysExtras(t *testing.T) {
+	for _, c := range []struct {
+		lookup                          Lookup
+		title, artistFolder, songArtist string
+	}{
+		{Lookup{Artist: "Mura Masa,slowthai", Title: "Deal Wiv It (with slowthai)"}, "Deal Wiv It", "Mura Masa", "Mura Masa"},
+		{Lookup{Artist: "Magic Whatever feat. Lauren Sanderson", Title: "Save This City"}, "Save This City", "Magic Whatever feat. Lauren Sanderson", "Magic Whatever"},
+		{Lookup{Artist: "The Coral", Title: "A Sparrow's Song - Remastered 2021"}, "A Sparrow's Song", "The Coral", "The Coral"},
+	} {
+		got := looseTrack(c.lookup)
+		if got.Tags.Title != c.title || got.ArtistFolder != c.artistFolder || got.SongArtist != c.songArtist {
+			t.Errorf("%+v: title %q, folder %q, artist %q", c.lookup, got.Tags.Title, got.ArtistFolder, got.SongArtist)
+		}
+	}
+}
+
+func TestASongLikedTwiceIsQueuedOnce(t *testing.T) {
+	store, _ := OpenStore(filepath.Join(t.TempDir(), "state.json"))
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	s := &Slurper{Store: store, Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return now }}
+	single := spotify.Track{Artist: "YINYO", Title: "Hard Hitter", URI: "spotify:track:single", LikedAt: now.Add(-time.Hour)}
+	album := spotify.Track{Artist: "YINYO", Title: "Hard Hitter - Album Version", URI: "spotify:track:album", LikedAt: now}
+	if added, _ := s.queueLikedSongs([]spotify.Track{single, album}); added != 1 {
+		t.Errorf("queued %d", added)
+	}
+	_ = store.Update(func(st State) State { st.Jobs = nil; return st })
+	other := spotify.Track{Artist: "YINYO", Title: "Hard Hitter (feat. Someone)", URI: "spotify:track:feature"}
+	if added, _ := s.queueLikedSongs([]spotify.Track{other}); added != 0 {
+		t.Error("the same song by another link was queued after the first was cleared")
+	}
+}
+
+func TestARetriedLooseSongIsLookedUpAgain(t *testing.T) {
+	loose := Job{Lookup: &Lookup{Artist: "Gorillaz", Title: "Aries (feat. Peter Hook and Georgia)"}, Stage: StageFailed}
+	loose.Tracks = []WantedTrack{looseTrack(*loose.Lookup)}
+	retried := loose.sentBackToStart(time.Now())
+	if retried.Stage != StageFinding || len(retried.Tracks) != 0 {
+		t.Errorf("stage %s, tracks %d", retried.Stage, len(retried.Tracks))
+	}
+	album := Job{ReleaseGroupID: "rg", Tracks: []WantedTrack{{Path: "/music/1.flac"}, {}}}
+	if retried := album.sentBackToStart(time.Now()); retried.Stage != StageSearching || len(retried.Tracks) != 2 {
+		t.Errorf("an album lost its tracks: %s, %d", retried.Stage, len(retried.Tracks))
+	}
+}
+
+func TestSoulseekFilesThatArentTheSongSaySo(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/v0/searches", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"id": "s-1"}`) })
+	mux.HandleFunc("GET /api/v0/searches/s-1", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"isComplete": true}`) })
+	mux.HandleFunc("GET /api/v0/searches/s-1/responses", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode([]slskd.Response{{Username: "peer", Files: []slskd.File{{Filename: `music\Vince Staples\BAGNAK.m4a`, Size: 1}}}})
+	})
+	mux.HandleFunc("DELETE /api/v0/searches/s-1", func(http.ResponseWriter, *http.Request) {})
+	soulseek := httptest.NewServer(mux)
+	defer soulseek.Close()
+	store, _ := OpenStore(filepath.Join(t.TempDir(), "state.json"))
+	s := &Slurper{Store: store, Slskd: slskd.New(soulseek.URL, "key", nil), Log: slog.New(slog.DiscardHandler), Now: time.Now}
+	job := newJob(FromLikedSongs, time.Now())
+	job.Stage = StageSearching
+	job.Tracks = []WantedTrack{{Tags: tag.Tags{Title: "BAGNAK"}, SongArtist: "Vince Staples"}}
+	_ = store.Update(func(st State) State { return st.WithJob(job) })
+	s.step(t.Context(), job)
+	got, _ := store.Get().Job(job.ID)
+	if got.Note != "Soulseek had 1 file, none of them the song in FLAC or MP3" || got.NextSearch().IsZero() {
+		t.Errorf("note %q, next search %v", got.Note, got.NextSearch())
 	}
 }
 
@@ -518,15 +600,24 @@ func TestSongsNotOnSoulseekAreSearchedDailyFor90Days(t *testing.T) {
 	store, _ := OpenStore(filepath.Join(t.TempDir(), "state.json"))
 	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 	now := start
-	s := &Slurper{Store: store, Slskd: slskd.New(soulseek.URL, "key", nil), Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return now }}
+	mb := fakeMusicBrainz(t)
+	s := &Slurper{Store: store, Library: library.New(t.TempDir()), MusicBrainz: musicbrainz.New(mb.URL, nil),
+		Slskd: slskd.New(soulseek.URL, "key", nil), Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return now }}
 	job := newJob(FromLikedSongs, now)
-	job.Stage, job.Title = StageSearching, "Gold On The Ceiling"
-	job.Tracks = []WantedTrack{{Tags: tag.Tags{Title: "Gold On The Ceiling"}, ArtistFolder: "The Cover Lovers"}}
+	job.Stage, job.Title, job.RecordingID = StageSearching, "ILUV", "rec-1"
+	job.Tracks = []WantedTrack{{Tags: tag.Tags{Title: "ILUV"}, ArtistFolder: "Yeat"}}
 	_ = store.Update(func(st State) State { return st.WithJob(job) })
+	// stepSearch steps through finding, if it was sent back there, and one search.
 	stepSearch := func() Job {
+		for range 2 {
+			job, _ := store.Get().Job(job.ID)
+			s.step(t.Context(), job)
+			job, _ = store.Get().Job(job.ID)
+			if job.Stage != StageSearching {
+				return job
+			}
+		}
 		job, _ := store.Get().Job(job.ID)
-		s.step(t.Context(), job)
-		job, _ = store.Get().Job(job.ID)
 		return job
 	}
 	searchAgainAt := func(at time.Time) Stage {
@@ -542,7 +633,7 @@ func TestSongsNotOnSoulseekAreSearchedDailyFor90Days(t *testing.T) {
 	if stage := searchAgainAt(start.Add(time.Hour)); stage != StageFailed {
 		t.Errorf("searched again an hour later: %s", stage)
 	}
-	if stage := searchAgainAt(start.Add(25 * time.Hour)); stage != StageSearching {
+	if stage := searchAgainAt(start.Add(25 * time.Hour)); stage != StageFinding {
 		t.Errorf("not searched again the next day: %s", stage)
 	}
 	if got := stepSearch(); !got.UnfoundSince.Equal(start) {
