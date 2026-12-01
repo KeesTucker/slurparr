@@ -78,6 +78,8 @@ type Lookup struct {
 	Title      string `json:"title"`
 	Album      string `json:"album"`
 	SpotifyURI string `json:"spotifyUri"`
+	// LikedAt is when it was liked, which sets the order liked songs are rated in. Zero on songs from the export.
+	LikedAt time.Time `json:"likedAt,omitzero"`
 }
 
 // WantedTrack is one song to download, with the tags it will get.

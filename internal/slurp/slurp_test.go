@@ -2,6 +2,7 @@ package slurp
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -292,6 +293,39 @@ func TestLikedSongsAreNotQueuedAgainOnceCleared(t *testing.T) {
 	}
 	if problem := store.Get().Spotify.Problem; problem != "" {
 		t.Errorf("sync problem %q", problem)
+	}
+}
+
+func TestLikedSongsAreRatedInTheOrderTheyWereLiked(t *testing.T) {
+	store, _ := OpenStore(filepath.Join(t.TempDir(), "state.json"))
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	s := &Slurper{Store: store, Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return now }, busy: map[string]bool{}}
+	liked := func(n int) spotify.Track {
+		return spotify.Track{Title: fmt.Sprint(n), URI: fmt.Sprint("spotify:track:", n), LikedAt: now.AddDate(0, 0, -10+n)}
+	}
+	if _, err := s.queueLikedSongs([]spotify.Track{liked(3), liked(2), liked(1)}); err != nil {
+		t.Fatal(err)
+	}
+	stepOrder := s.jobsToStep()
+	for i, want := range []string{"1", "2", "3"} {
+		if stepOrder[i].Title != want {
+			t.Fatalf("step order %v %v %v, want oldest like first", stepOrder[0].Title, stepOrder[1].Title, stepOrder[2].Title)
+		}
+	}
+	newest := stepOrder[2]
+	if older, isWaiting := s.olderLikedSongOnItsWay(newest); !isWaiting || older.Title != "1" && older.Title != "2" {
+		t.Errorf("the newest like didn't wait on an older one")
+	}
+	_ = store.Update(func(st State) State {
+		for i := range st.Jobs {
+			if st.Jobs[i].Title != "3" {
+				st.Jobs[i] = st.Jobs[i].moveTo(StageDone, "", now)
+			}
+		}
+		return st
+	})
+	if _, isWaiting := s.olderLikedSongOnItsWay(newest); isWaiting {
+		t.Error("the newest like still waits once the older ones are done")
 	}
 }
 

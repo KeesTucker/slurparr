@@ -17,12 +17,14 @@ import (
 )
 
 // Track is one liked song as Spotify names it. Artist is every artist joined
-// with commas, the first the main one. URI is "spotify:track:...".
+// with commas, the first the main one. URI is "spotify:track:...". LikedAt is
+// when it was liked.
 type Track struct {
-	Artist string
-	Album  string
-	Title  string
-	URI    string
+	Artist  string
+	Album   string
+	Title   string
+	URI     string
+	LikedAt time.Time
 }
 
 // scope is all slurparr asks for: reading the liked songs.
@@ -85,7 +87,7 @@ func (c *Client) Link(ctx context.Context, code string) (string, error) {
 	return tokens.RefreshToken, nil
 }
 
-// LikedSongs reads the liked songs newest first, stopping after the first
+// LikedSongs reads the liked songs, newest first as Spotify lists them, stopping after the first
 // page whose songs isSeen already knows: everything after it was liked
 // earlier. It returns the refresh token to keep, which Spotify sometimes
 // swaps for a new one.
@@ -107,6 +109,7 @@ func (c *Client) LikedSongs(ctx context.Context, refreshToken string, isSeen fun
 		isPageAllSeen := true
 		for _, item := range page.Items {
 			track := item.Track.asTrack()
+			track.LikedAt = item.AddedAt
 			if track.URI == "" {
 				continue
 			}
@@ -155,7 +158,8 @@ func (c *Client) askForTokens(ctx context.Context, form url.Values) (tokenAnswer
 
 type likedSongsPage struct {
 	Items []struct {
-		Track apiTrack `json:"track"`
+		AddedAt time.Time `json:"added_at"`
+		Track   apiTrack  `json:"track"`
 	} `json:"items"`
 	Next string `json:"next"`
 }

@@ -2,6 +2,7 @@ package slurp
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,21 +26,26 @@ func (s *Slurper) AddAlbum(releaseGroupID, title, artist string) (Job, error) {
 	return s.addUnlessQueued(job, func(j Job) bool { return j.ReleaseGroupID == releaseGroupID })
 }
 
-// queueLikedSongs queues every liked song not queued before, to be rated
-// four stars, and marks them seen. It returns how many were new.
+// queueLikedSongs queues every liked song not queued before, oldest like
+// first, to be rated four stars, and marks them seen. It returns how many
+// were new.
 func (s *Slurper) queueLikedSongs(tracks []spotify.Track) (int, error) {
+	oldestFirst := slices.Clone(tracks)
+	slices.SortStableFunc(oldestFirst, func(a, b spotify.Track) int { return a.LikedAt.Compare(b.LikedAt) })
 	added := 0
 	known := s.knownLikedSongs()
+	now := s.Now()
 	err := s.Store.Update(func(st State) State {
-		uris := make([]string, 0, len(tracks))
-		for _, t := range tracks {
+		uris := make([]string, 0, len(oldestFirst))
+		for _, t := range oldestFirst {
 			uris = append(uris, t.URI)
 			if known[t.URI] {
 				continue
 			}
 			known[t.URI] = true
-			job := newJob(FromLikedSongs, s.Now())
-			job.Lookup = &Lookup{Artist: t.Artist, Title: t.Title, Album: t.Album, SpotifyURI: t.URI}
+			// The jobs step in the order they were added, so each is a moment after the like before it.
+			job := newJob(FromLikedSongs, now.Add(time.Duration(added)*time.Millisecond))
+			job.Lookup = &Lookup{Artist: t.Artist, Title: t.Title, Album: t.Album, SpotifyURI: t.URI, LikedAt: t.LikedAt}
 			job.Title, job.Artist, job.ShouldRate = t.Title, t.Artist, true
 			st = st.WithJob(job)
 			added++
