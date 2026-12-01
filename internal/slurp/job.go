@@ -67,6 +67,51 @@ type Job struct {
 	Tried    []string  `json:"tried,omitempty"`
 	Download *Download `json:"download,omitempty"`
 	Searches int       `json:"searches,omitempty"`
+	// UnfoundSince is when Soulseek first had no sure folder for it. SearchAgainAt is when the daily retry searches
+	// again, zero once it's found or given up on.
+	UnfoundSince  time.Time `json:"unfoundSince,omitzero"`
+	SearchAgainAt time.Time `json:"searchAgainAt,omitzero"`
+}
+
+const (
+	searchAgainEvery = 24 * time.Hour
+	// searchAgainFor is how long the daily retry keeps looking. Some songs, like covers made for streaming, never
+	// reach Soulseek.
+	searchAgainFor = 90 * 24 * time.Hour
+	// noteNothingOnSoulseek is the failure the daily retry picks up.
+	noteNothingOnSoulseek = "nothing on Soulseek"
+)
+
+// NextSearch is when the daily retry searches for the job again, zero for never. Jobs unfound before the retry
+// existed have no times yet, so they count from when they last changed.
+func (j Job) NextSearch() time.Time {
+	isUnfound := j.Stage == StageChoosing || j.Stage == StageFailed && j.Note == noteNothingOnSoulseek
+	switch {
+	case !isUnfound:
+		return time.Time{}
+	case j.UnfoundSince.IsZero():
+		return j.Changed.Add(searchAgainEvery)
+	}
+	return j.SearchAgainAt
+}
+
+// unfound is j to search again tomorrow, or never once it has been looking for searchAgainFor.
+func (j Job) unfound(now time.Time) Job {
+	if j.UnfoundSince.IsZero() {
+		j.UnfoundSince = now
+	}
+	j.SearchAgainAt = now.Add(searchAgainEvery)
+	hasLookedLongEnough := now.Sub(j.UnfoundSince) >= searchAgainFor
+	if hasLookedLongEnough {
+		j.SearchAgainAt = time.Time{}
+	}
+	return j
+}
+
+// found is j with the daily retry's times cleared.
+func (j Job) found() Job {
+	j.UnfoundSince, j.SearchAgainAt = time.Time{}, time.Time{}
+	return j
 }
 
 // IsAlbum says the job is a whole release group.

@@ -38,11 +38,16 @@ type Tags struct {
 	Cover []byte
 }
 
-// IDs are the MusicBrainz IDs read back from a file.
+// IDs are the MusicBrainz IDs read back from a file, and the title and artist to look them up by when it has none.
 type IDs struct {
 	RecordingID string
 	ReleaseID   string
+	Title       string
+	Artist      string
 }
+
+// HasMusicBrainzIDs says the file's recording and release are known.
+func (ids IDs) HasMusicBrainzIDs() bool { return ids.RecordingID != "" && ids.ReleaseID != "" }
 
 // Write replaces path's tags with t. It writes a copy beside the file and
 // renames it over, so a crash never leaves half a file.

@@ -43,6 +43,7 @@ func (s *Slurper) StartAdopt(ctx context.Context) error {
 
 func (s *Slurper) adopt(ctx context.Context) {
 	byRelease := map[string][]adoptFile{}
+	var toLookUp []namedFile
 	skipped := map[string]string{}
 	total := 0
 	_ = filepath.WalkDir(s.Library.Root, func(path string, d fs.DirEntry, err error) error {
@@ -57,8 +58,10 @@ func (s *Slurper) adopt(ctx context.Context) {
 		switch {
 		case err != nil:
 			skipped[path] = "can't read its tags: " + err.Error()
-		case ids.ReleaseID == "" || ids.RecordingID == "":
-			skipped[path] = "no MusicBrainz IDs"
+		case !ids.HasMusicBrainzIDs() && (ids.Title == "" || ids.Artist == ""):
+			skipped[path] = "no MusicBrainz IDs, and no title and artist to look up"
+		case !ids.HasMusicBrainzIDs():
+			toLookUp = append(toLookUp, namedFile{path, ids.Title, ids.Artist})
 		default:
 			byRelease[ids.ReleaseID] = append(byRelease[ids.ReleaseID], adoptFile{path, ids.RecordingID})
 		}
@@ -86,6 +89,22 @@ func (s *Slurper) adopt(ctx context.Context) {
 			})
 		}
 	}
+	for _, f := range toLookUp {
+		if ctx.Err() != nil {
+			break
+		}
+		moved, why := s.adoptByName(ctx, f)
+		s.updateAdopt(func(a Adopt) Adopt {
+			a.Checked++
+			if moved {
+				a.Moved++
+			}
+			if why != "" {
+				a.Skipped = withEntry(a.Skipped, f.path, why)
+			}
+			return a
+		})
+	}
 	s.updateAdopt(func(a Adopt) Adopt { a.IsRunning, a.Finished = false, s.Now(); return a })
 	if s.Plex != nil {
 		_ = s.Plex.Scan(ctx, s.Config.PlexLibraryRoot)
@@ -94,6 +113,27 @@ func (s *Slurper) adopt(ctx context.Context) {
 }
 
 type adoptFile struct{ path, recordingID string }
+
+// namedFile is a file without MusicBrainz IDs, by the title and artist in its tags.
+type namedFile struct{ path, title, artist string }
+
+// adoptByName looks a file up by its title and artist, like a liked song, then adopts it as the recording found.
+// Songs MusicBrainz didn't know when they were filed get their IDs this way once it does.
+func (s *Slurper) adoptByName(ctx context.Context, f namedFile) (moved bool, why string) {
+	rec, err := s.MusicBrainz.FindRecording(ctx, f.artist, f.title)
+	switch {
+	case errors.Is(err, musicbrainz.ErrNotFound):
+		return false, "no MusicBrainz IDs, and MusicBrainz has no " + f.title + " by " + f.artist
+	case err != nil:
+		return false, "MusicBrainz: " + err.Error()
+	}
+	release, err := s.MusicBrainz.ReleaseOfRecording(ctx, rec.ID)
+	var cover []byte
+	if err == nil {
+		cover, _ = s.MusicBrainz.CoverArt(ctx, release.ID)
+	}
+	return s.adoptFile(adoptFile{f.path, rec.ID}, release, err, cover)
+}
 
 // adoptFile re-tags one file and moves it if its path changed. why says why
 // it was skipped.

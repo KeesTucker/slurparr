@@ -3,6 +3,7 @@ package tag
 import (
 	"bytes"
 	"strings"
+	"unicode/utf16"
 )
 
 // id3Size is an ID3 tag's length from its 10-byte header, header and footer
@@ -157,9 +158,54 @@ func readID3(data []byte) (IDs, error) {
 			if desc, value, ok := userTextFrame(f.body); ok && desc == "MusicBrainz Album Id" {
 				ids.ReleaseID = value
 			}
+		case "TIT2":
+			ids.Title = textFrame(f.body)
+		case "TPE1":
+			ids.Artist = textFrame(f.body)
 		}
 	}
 	return ids, nil
+}
+
+// textFrame reads a text frame's first value in any of ID3's four encodings.
+func textFrame(body []byte) string {
+	if len(body) < 1 {
+		return ""
+	}
+	encoding, rest := body[0], body[1:]
+	var text string
+	switch encoding {
+	case 0:
+		runes := make([]rune, len(rest))
+		for i, b := range rest {
+			runes[i] = rune(b)
+		}
+		text = string(runes)
+	case 1, 2:
+		text = decodeUTF16(rest, encoding == 2)
+	default:
+		text = string(rest)
+	}
+	first, _, _ := strings.Cut(text, "\x00")
+	return first
+}
+
+// decodeUTF16 reads UTF-16 text, its byte order from a BOM, else big-endian if isBigEndian.
+func decodeUTF16(b []byte, isBigEndian bool) string {
+	if len(b) >= 2 && b[0] == 0xff && b[1] == 0xfe {
+		b, isBigEndian = b[2:], false
+	} else if len(b) >= 2 && b[0] == 0xfe && b[1] == 0xff {
+		b, isBigEndian = b[2:], true
+	}
+	units := make([]uint16, 0, len(b)/2)
+	for i := 0; i+1 < len(b); i += 2 {
+		if isBigEndian {
+			units = append(units, uint16(b[i])<<8|uint16(b[i+1]))
+		} else {
+			units = append(units, uint16(b[i+1])<<8|uint16(b[i]))
+		}
+	}
+	return string(utf16.Decode(units))
 }
 
 // userTextFrame reads a TXXX frame's description and first value. IDs are

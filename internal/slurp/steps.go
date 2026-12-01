@@ -144,11 +144,17 @@ func (s *Slurper) search(ctx context.Context, job Job) Job {
 		}
 		candidates[ci].Files = files
 	}
-	if len(candidates) == 0 {
-		return job.moveTo(StageFailed, "nothing on Soulseek", now)
-	}
-	if candidates[0].IsSure {
+	hasSureMatch := len(candidates) > 0 && candidates[0].IsSure
+	if hasSureMatch {
 		return s.startDownload(ctx, job, candidates[0])
+	}
+	job = job.unfound(now)
+	isGivenUp := job.SearchAgainAt.IsZero()
+	if len(candidates) == 0 && isGivenUp {
+		return job.moveTo(StageFailed, "never turned up on Soulseek in 90 days", now)
+	}
+	if len(candidates) == 0 {
+		return job.moveTo(StageFailed, noteNothingOnSoulseek, now)
 	}
 	job.Candidates = candidates[:min(len(candidates), 8)]
 	return job.moveTo(StageChoosing, "no sure match: pick a folder", now)
@@ -220,7 +226,7 @@ func (s *Slurper) startDownload(ctx context.Context, job Job, c match.Candidate)
 	}
 	job.Candidates = nil
 	job.Download = &Download{Candidate: c, Folder: folder, Started: now, LastProgress: now, TotalBytes: total}
-	return job.moveTo(StageDownloading, "", now).waitUntil(now.Add(downloadCheckEvery), "")
+	return job.found().moveTo(StageDownloading, "", now).waitUntil(now.Add(downloadCheckEvery), "")
 }
 
 // checkDownload follows slskd's transfers, then waits for Syncthing to bring

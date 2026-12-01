@@ -409,6 +409,16 @@ var funcs = template.FuncMap{
 		}
 		return fmt.Sprintf("%dd ago", int(d.Hours()/24))
 	},
+	"until": func(t time.Time) string {
+		d := time.Until(t)
+		switch {
+		case d < time.Minute:
+			return "now"
+		case d < time.Hour:
+			return fmt.Sprintf("in %dm", int(d.Minutes()))
+		}
+		return fmt.Sprintf("in %dh", int(d.Hours()))
+	},
 	"trackCount": func(j slurp.Job) int { return len(j.Tracks) },
 	"stageLabel": func(s slurp.Stage) string {
 		return map[slurp.Stage]string{

@@ -40,6 +40,12 @@ func fakeMusicBrainz(t *testing.T) *httptest.Server {
 	mux.HandleFunc("GET /ws/2/release/rel-1", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(release)
 	})
+	mux.HandleFunc("GET /ws/2/recording", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"recordings": []any{map[string]any{
+			"id": "rec-1", "title": "ILUV", "releases": []any{release},
+			"artist-credit": []any{map[string]any{"name": "Yeat", "artist": map[string]any{"name": "Yeat"}}},
+		}}})
+	})
 	mux.HandleFunc("/release/", http.NotFound)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -138,7 +144,7 @@ func TestSongGoesFromSearchToLibrary(t *testing.T) {
 		t.Fatalf("filed at %s, want %s", job.Tracks[0].Path, want)
 	}
 	ids, err := tag.Read(want)
-	if err != nil || ids != (tag.IDs{RecordingID: "rec-1", ReleaseID: "rel-1"}) {
+	if err != nil || ids != (tag.IDs{RecordingID: "rec-1", ReleaseID: "rel-1", Title: "ILUV", Artist: "Yeat"}) {
 		t.Errorf("tags %+v, %v", ids, err)
 	}
 	if path, has := s.Library.Has("rec-1"); !has || path != want {
@@ -326,6 +332,93 @@ func TestLikedSongsAreRatedInTheOrderTheyWereLiked(t *testing.T) {
 	})
 	if _, isWaiting := s.olderLikedSongOnItsWay(newest); isWaiting {
 		t.Error("the newest like still waits once the older ones are done")
+	}
+}
+
+func TestAdoptLooksUpFilesWithoutIDsByName(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("no ffmpeg")
+	}
+	libraryDir := t.TempDir()
+	loose := filepath.Join(libraryDir, "Yeat", "Unknown", "ILUV.flac")
+	_ = os.MkdirAll(filepath.Dir(loose), 0o755)
+	out, err := exec.CommandContext(t.Context(), "ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc", "-t", "1",
+		"-metadata", "title=ILUV (feat. Someone)", "-metadata", "artist=Yeat", loose).CombinedOutput()
+	if err != nil {
+		t.Fatalf("ffmpeg: %v: %s", err, out)
+	}
+	store, _ := OpenStore(filepath.Join(t.TempDir(), "state.json"))
+	mb := fakeMusicBrainz(t)
+	s := &Slurper{Store: store, Library: library.New(libraryDir), MusicBrainz: musicbrainz.New(mb.URL, nil).WithCoverArtBase(mb.URL),
+		Log: slog.New(slog.DiscardHandler), Now: time.Now}
+	s.adopt(t.Context())
+
+	adopted := filepath.Join(libraryDir, "Yeat", "2093 (2024)", "03 - ILUV.flac")
+	ids, err := tag.Read(adopted)
+	if err != nil || ids.RecordingID != "rec-1" || ids.ReleaseID != "rel-1" {
+		t.Fatalf("adopted file %+v, %v; skipped %v", ids, err, store.Get().Adopt.Skipped)
+	}
+	if got := store.Get().Adopt; got.Moved != 1 || got.Checked != 1 {
+		t.Errorf("adopt %+v", got)
+	}
+}
+
+func TestSongsNotOnSoulseekAreSearchedDailyFor90Days(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/v0/searches", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"id": "s-1"}`) })
+	mux.HandleFunc("GET /api/v0/searches/s-1", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"isComplete": true}`) })
+	mux.HandleFunc("GET /api/v0/searches/s-1/responses", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `[]`) })
+	mux.HandleFunc("DELETE /api/v0/searches/s-1", func(http.ResponseWriter, *http.Request) {})
+	soulseek := httptest.NewServer(mux)
+	defer soulseek.Close()
+	store, _ := OpenStore(filepath.Join(t.TempDir(), "state.json"))
+	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	now := start
+	s := &Slurper{Store: store, Slskd: slskd.New(soulseek.URL, "key", nil), Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return now }}
+	job := newJob(FromLikedSongs, now)
+	job.Stage, job.Title = StageSearching, "Gold On The Ceiling"
+	job.Tracks = []WantedTrack{{Tags: tag.Tags{Title: "Gold On The Ceiling"}, ArtistFolder: "The Cover Lovers"}}
+	_ = store.Update(func(st State) State { return st.WithJob(job) })
+	stepSearch := func() Job {
+		job, _ := store.Get().Job(job.ID)
+		s.step(t.Context(), job)
+		job, _ = store.Get().Job(job.ID)
+		return job
+	}
+	searchAgainAt := func(at time.Time) Stage {
+		now = at
+		s.searchAgainWhereDue()
+		job, _ := store.Get().Job(job.ID)
+		return job.Stage
+	}
+
+	if got := stepSearch(); got.Note != noteNothingOnSoulseek || !got.NextSearch().Equal(start.Add(searchAgainEvery)) {
+		t.Fatalf("after the first search: %q, next search %v", got.Note, got.NextSearch())
+	}
+	if stage := searchAgainAt(start.Add(time.Hour)); stage != StageFailed {
+		t.Errorf("searched again an hour later: %s", stage)
+	}
+	if stage := searchAgainAt(start.Add(25 * time.Hour)); stage != StageSearching {
+		t.Errorf("not searched again the next day: %s", stage)
+	}
+	if got := stepSearch(); !got.UnfoundSince.Equal(start) {
+		t.Errorf("unfound since %v, want the first search", got.UnfoundSince)
+	}
+	_ = searchAgainAt(start.Add(91 * 24 * time.Hour))
+	if got := stepSearch(); got.Stage != StageFailed || !got.NextSearch().IsZero() {
+		t.Errorf("after 91 days: %s %q, next search %v", got.Stage, got.Note, got.NextSearch())
+	}
+}
+
+func TestSongsUnfoundBeforeTheRetrySearchADayAfterTheyLastChanged(t *testing.T) {
+	changed := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	waiting := Job{Stage: StageChoosing, Changed: changed}
+	if next := waiting.NextSearch(); !next.Equal(changed.Add(searchAgainEvery)) {
+		t.Errorf("a song waiting on a pick searches again at %v", next)
+	}
+	brokenTag := Job{Stage: StageFailed, Note: "tagging: bad file", Changed: changed}
+	if next := brokenTag.NextSearch(); !next.IsZero() {
+		t.Errorf("a tagging failure searches again at %v", next)
 	}
 }
 
