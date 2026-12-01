@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.3](https://github.com/KeesTucker/slurparr/compare/v1.5.2...v1.5.3) (2026-12-01)
+
+
+### Bug Fixes
+
+* step ratings after lookups and recheck ones behind an older like half hourly ([#26](https://github.com/KeesTucker/slurparr/issues/26)) ([860c1a5](https://github.com/KeesTucker/slurparr/commit/860c1a53d8df406f2605d9fbc0de229f02fa6f34))
+
 ## [1.5.2](https://github.com/KeesTucker/slurparr/compare/v1.5.1...v1.5.2) (2026-12-01)
 
 
