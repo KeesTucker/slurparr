@@ -15,6 +15,7 @@ import (
 
 	"github.com/KeesTucker/slurparr/internal/library"
 	"github.com/KeesTucker/slurparr/internal/listenbrainz"
+	"github.com/KeesTucker/slurparr/internal/match"
 	"github.com/KeesTucker/slurparr/internal/musicbrainz"
 	"github.com/KeesTucker/slurparr/internal/slskd"
 	"github.com/KeesTucker/slurparr/internal/spotify"
@@ -149,6 +150,82 @@ func TestSongGoesFromSearchToLibrary(t *testing.T) {
 	}
 	if path, has := s.Library.Has("rec-1"); !has || path != want {
 		t.Errorf("library index has %q, %v", path, has)
+	}
+}
+
+func TestWrongSongDeletesTheFileAndSearchesAgainWithoutItsFolder(t *testing.T) {
+	libraryDir := t.TempDir()
+	filed := filepath.Join(libraryDir, "Sad Night Dynamite", "Killshot.mp3")
+	_ = os.MkdirAll(filepath.Dir(filed), 0o755)
+	_ = os.WriteFile(filed, []byte("house music"), 0o644)
+	lib := library.New(libraryDir)
+	if _, err := lib.Index(); err != nil {
+		t.Fatal(err)
+	}
+	store, _ := OpenStore(filepath.Join(t.TempDir(), "state.json"))
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	s := &Slurper{Store: store, Library: lib, Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return now }}
+	job := newJob(FromLikedSongs, now)
+	job.Stage, job.ShouldRate, job.Title = StageDone, true, "Killshot"
+	job.Tracks = []WantedTrack{{Tags: tag.Tags{Title: "Killshot"}, Path: filed, IsRated: true}}
+	job.Download = &Download{Candidate: match.Candidate{Username: "liar", Directory: `music\house`}}
+	_ = store.Update(func(st State) State { return st.WithJob(job) })
+
+	if err := s.WrongSong(t.Context(), filed); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := store.Get().Job(job.ID)
+	if got.Stage != StageSearching || len(got.Tried) != 1 || got.Tracks[0].Path != "" || got.Tracks[0].IsRated {
+		t.Errorf("stage %s, tried %v, track %+v", got.Stage, got.Tried, got.Tracks[0])
+	}
+	if _, err := os.Stat(filed); !os.IsNotExist(err) {
+		t.Error("the wrong file is still there")
+	}
+	if len(store.Get().Jobs) != 1 {
+		t.Errorf("%d jobs, want the old one sent back", len(store.Get().Jobs))
+	}
+}
+
+func TestWrongSongQueuesAFileNoJobFiled(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("no ffmpeg")
+	}
+	libraryDir := t.TempDir()
+	filed := filepath.Join(libraryDir, "Gorillaz", "Aries.flac")
+	_ = os.MkdirAll(filepath.Dir(filed), 0o755)
+	out, err := exec.CommandContext(t.Context(), "ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc", "-t", "1",
+		"-metadata", "title=Aries", "-metadata", "artist=Gorillaz", filed).CombinedOutput()
+	if err != nil {
+		t.Fatalf("ffmpeg: %v: %s", err, out)
+	}
+	lib := library.New(libraryDir)
+	_, _ = lib.Index()
+	store, _ := OpenStore(filepath.Join(t.TempDir(), "state.json"))
+	s := &Slurper{Store: store, Library: lib, Log: slog.New(slog.DiscardHandler), Now: time.Now}
+	if err := s.WrongSong(t.Context(), filed); err != nil {
+		t.Fatal(err)
+	}
+	jobs := store.Get().Jobs
+	if len(jobs) != 1 || jobs[0].Lookup == nil || jobs[0].Lookup.Title != "Aries" || jobs[0].From != FromWrongSong {
+		t.Errorf("jobs %+v", jobs)
+	}
+}
+
+func TestRetryWaitingSendsOnlyWaitingJobsBack(t *testing.T) {
+	store, _ := OpenStore(filepath.Join(t.TempDir(), "state.json"))
+	s := &Slurper{Store: store, Now: time.Now}
+	tracks := []WantedTrack{{Tags: tag.Tags{Title: "x"}}}
+	_ = store.Update(func(st State) State {
+		st = st.WithJob(Job{ID: "waiting", Stage: StageChoosing, Tracks: tracks, Candidates: []match.Candidate{{Username: "peer"}}})
+		return st.WithJob(Job{ID: "failed", Stage: StageFailed, Tracks: tracks})
+	})
+	if err := s.RetryWaiting(); err != nil {
+		t.Fatal(err)
+	}
+	waiting, _ := store.Get().Job("waiting")
+	failed, _ := store.Get().Job("failed")
+	if waiting.Stage != StageSearching || len(waiting.Candidates) != 0 || failed.Stage != StageFailed {
+		t.Errorf("waiting %s, failed %s", waiting.Stage, failed.Stage)
 	}
 }
 

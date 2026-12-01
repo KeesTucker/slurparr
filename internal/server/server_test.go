@@ -120,6 +120,7 @@ func TestPagesRender(t *testing.T) {
 		"/jobs/choosing/choose": "01 - x.flac",
 		"/library":              "Library",
 		"/spotify":              "SPOTIFY_CLIENT_ID",
+		"/library/songs?q=zzz":  "Nothing in the library matches",
 		"/static/htmx.min.js":   "htmx",
 	} {
 		rec := httptest.NewRecorder()

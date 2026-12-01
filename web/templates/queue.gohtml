@@ -8,12 +8,14 @@
 {{if not (or .Choosing .Active.Jobs .Failed.Jobs .Done.Jobs)}}<p class="empty card">Nothing queued. Search for something above.</p>{{end}}
 
 {{if .Choosing}}
-<h4>Waiting for you</h4>
+<h4 class="with-action">Waiting for you
+	<button class="button ghost small" hx-post="/jobs/retry-waiting" hx-target="#queue">Retry all</button></h4>
 <ul class="rows card">{{range .Choosing}}
 	<li class="row">
 		{{template "job-name" .}}
 		<button class="button small" hx-get="/jobs/{{.ID}}/choose" hx-target="#choose-body"
 			hx-on::after-request="document.getElementById('choose').showModal()">Pick a folder</button>
+		<button class="button outline small" hx-post="/jobs/{{.ID}}/retry" hx-target="#queue">Retry</button>
 		<button class="button ghost small" hx-post="/jobs/{{.ID}}/remove" hx-target="#queue">Drop</button>
 	</li>{{end}}
 </ul>{{end}}

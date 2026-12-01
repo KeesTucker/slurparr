@@ -60,6 +60,9 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.HandleFunc("POST /jobs/{id}/remove", s.jobAction((*slurp.Slurper).Remove))
 	mux.HandleFunc("POST /jobs/clear-done", s.clearDone)
 	mux.HandleFunc("POST /jobs/retry-failed", s.retryFailed)
+	mux.HandleFunc("POST /jobs/retry-waiting", s.retryWaiting)
+	mux.HandleFunc("GET /library/songs", s.librarySongs)
+	mux.HandleFunc("POST /library/wrong-song", s.wrongSong)
 	mux.HandleFunc("GET /spotify", s.spotify)
 	mux.HandleFunc("GET /spotify/link", s.linkSpotify)
 	mux.HandleFunc("GET /spotify/callback", s.spotifyCallback)
@@ -284,6 +287,42 @@ func (s *Server) retryFailed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.queue(w, r)
+}
+
+func (s *Server) retryWaiting(w http.ResponseWriter, r *http.Request) {
+	if err := s.Slurper.RetryWaiting(); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.queue(w, r)
+}
+
+// librarySongsView is a search of the library's files.
+type librarySongsView struct {
+	Query string
+	Songs []librarySong
+}
+
+type librarySong struct {
+	Path, RelativePath, Title, Artist string
+}
+
+func (s *Server) librarySongs(w http.ResponseWriter, r *http.Request) {
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	view := librarySongsView{Query: query}
+	for _, song := range s.Slurper.Library.Search(query) {
+		view.Songs = append(view.Songs, librarySong{song.Path, song.RelativePath(s.Slurper.Library.Root), song.Title, song.Artist})
+	}
+	s.render(w, "library-songs", view)
+}
+
+func (s *Server) wrongSong(w http.ResponseWriter, r *http.Request) {
+	if err := s.Slurper.WrongSong(r.Context(), r.FormValue("path")); err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.Header().Set("HX-Trigger", "queue-changed")
+	s.render(w, "added", "Deleted, getting it again")
 }
 
 // spotifyView is the liked songs card: whether the app's set up and linked, and how the last sync went.
