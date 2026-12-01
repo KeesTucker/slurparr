@@ -616,19 +616,21 @@ func TestLikedSongsAreRatedInTheOrderTheyWereLiked(t *testing.T) {
 	}
 }
 
-// TestRatingsStepAfterEverythingElse is 2026-12-02's queue: 596 older ratings took the slots ahead of the lookups
-// they waited on.
-func TestRatingsStepAfterEverythingElse(t *testing.T) {
-	store, _ := OpenStore(filepath.Join(t.TempDir(), "state.json"))
-	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
-	s := &Slurper{Store: store, Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return now }, busy: map[string]bool{}}
-	rating := newJob(FromLikedSongs, now.Add(-time.Hour))
-	rating.Stage, rating.Title = StageRating, "older rating"
-	finding := newJob(FromLikedSongs, now)
-	finding.Title = "newer lookup"
-	_ = store.Update(func(st State) State { return st.WithJob(rating).WithJob(finding) })
-	if order := s.jobsToStep(); len(order) != 2 || order[0].Title != "newer lookup" {
-		t.Errorf("step order %v", order)
+// TestEachStageHasSlotsOfItsOwn is 2026-12-02's queue: sharing, 596 ratings took the lookups' slots, and put after
+// them, 1500 lookups always due left the ratings none.
+func TestEachStageHasSlotsOfItsOwn(t *testing.T) {
+	pools := newWorkerPools(1)
+	for _, stage := range []Stage{StageFinding, StageSearching, StageChoosing, StageDownloading, StageFiling, StageRating, StageDone, StageFailed} {
+		hasNoSlots := pools.poolFor(Job{Stage: stage}) == nil
+		if stage.IsActive() && hasNoSlots {
+			t.Errorf("%s has no slots, so its jobs never step", stage)
+		}
+	}
+	pools.poolFor(Job{Stage: StageFinding}) <- struct{}{}
+	select {
+	case pools.poolFor(Job{Stage: StageRating}) <- struct{}{}:
+	default:
+		t.Error("a rating found no slot with the lookups' slots full")
 	}
 }
 
@@ -671,6 +673,25 @@ func TestAdoptLooksUpFilesWithoutIDsByName(t *testing.T) {
 	}
 	if got := store.Get().Adopt; got.Moved != 1 || got.Checked != 1 {
 		t.Errorf("adopt %+v", got)
+	}
+}
+
+// TestAnAdoptCutShortByARestartRunsAgain is 2026-12-02: a deploy stopped the pass at 1593 of 2472 files, and the
+// saved running flag kept it "running" with no way to start another.
+func TestAnAdoptCutShortByARestartRunsAgain(t *testing.T) {
+	store, _ := OpenStore(filepath.Join(t.TempDir(), "state.json"))
+	_ = store.Update(func(st State) State {
+		st.Adopt = Adopt{IsRunning: true, Total: 2472, Checked: 1593}
+		return st
+	})
+	s := &Slurper{Store: store, Library: library.New(t.TempDir()), Log: slog.New(slog.DiscardHandler), Now: time.Now}
+	s.restartAdoptCutShort(t.Context())
+	deadline := time.Now().Add(5 * time.Second)
+	for store.Get().Adopt.IsRunning && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := store.Get().Adopt; got.IsRunning || got.Finished.IsZero() || got.Checked != 0 {
+		t.Errorf("adopt %+v, want a fresh pass over the empty library, finished", got)
 	}
 }
 
@@ -775,24 +796,18 @@ func TestSweepKeepsOnlyFoldersActiveJobsWaitOn(t *testing.T) {
 	}
 }
 
-func TestDownloadChecksStartWhileSearchesFillTheirSlots(t *testing.T) {
+func TestAJobWithItsStagesSlotsFullIsLetGoTillTheNextTick(t *testing.T) {
 	s := &Slurper{busy: map[string]bool{}, Log: slog.New(slog.DiscardHandler)}
 	pools := newWorkerPools(1)
-	pools.searches <- struct{}{} // a search holds the only search slot
-	s.busy["searching"], s.busy["downloading"] = true, true
+	pools.poolFor(Job{Stage: StageSearching}) <- struct{}{} // a search holds the only search slot
+	s.busy["searching"] = true
 
 	searchStarted := s.startStep(t.Context(), Job{ID: "searching", Stage: StageSearching}, pools)
-	// A stage step ignores, so the started goroutine does nothing; only the
-	// pool it's sent to matters.
-	checkStarted := s.startStep(t.Context(), Job{ID: "downloading", Stage: Stage("not-a-search")}, pools)
 
 	s.mu.Lock()
 	searchStillBusy := s.busy["searching"]
 	s.mu.Unlock()
 	if searchStarted || searchStillBusy {
 		t.Errorf("a search started (%v) or stayed busy (%v) with its pool full", searchStarted, searchStillBusy)
-	}
-	if !checkStarted {
-		t.Error("a download check waited on the search pool")
 	}
 }
