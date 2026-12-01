@@ -142,8 +142,8 @@ func (s *Slurper) LibraryStatus() (isIndexed bool, untagged []string) {
 	return s.indexed, s.untagged
 }
 
-// jobsToStep picks the active jobs that are due and not already running,
-// oldest first, and marks them busy.
+// jobsToStep picks the active jobs that are due and not already running, oldest first, and marks them busy. Ratings
+// go after the rest: they're only waiting, and taking slots first they starved the lookups they waited on.
 func (s *Slurper) jobsToStep() []Job {
 	now := s.Now()
 	s.mu.Lock()
@@ -155,7 +155,13 @@ func (s *Slurper) jobsToStep() []Job {
 			due = append(due, j)
 		}
 	}
-	sort.SliceStable(due, func(a, b int) bool { return due[a].Added.Before(due[b].Added) })
+	sort.SliceStable(due, func(a, b int) bool {
+		isRatingA, isRatingB := due[a].Stage == StageRating, due[b].Stage == StageRating
+		if isRatingA != isRatingB {
+			return isRatingB
+		}
+		return due[a].Added.Before(due[b].Added)
+	})
 	for _, j := range due {
 		s.busy[j.ID] = true
 	}

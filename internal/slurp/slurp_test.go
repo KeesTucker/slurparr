@@ -589,6 +589,36 @@ func TestLikedSongsAreRatedInTheOrderTheyWereLiked(t *testing.T) {
 	}
 }
 
+// TestRatingsStepAfterEverythingElse is 2026-12-02's queue: 596 older ratings took the slots ahead of the lookups
+// they waited on.
+func TestRatingsStepAfterEverythingElse(t *testing.T) {
+	store, _ := OpenStore(filepath.Join(t.TempDir(), "state.json"))
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	s := &Slurper{Store: store, Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return now }, busy: map[string]bool{}}
+	rating := newJob(FromLikedSongs, now.Add(-time.Hour))
+	rating.Stage, rating.Title = StageRating, "older rating"
+	finding := newJob(FromLikedSongs, now)
+	finding.Title = "newer lookup"
+	_ = store.Update(func(st State) State { return st.WithJob(rating).WithJob(finding) })
+	if order := s.jobsToStep(); len(order) != 2 || order[0].Title != "newer lookup" {
+		t.Errorf("step order %v", order)
+	}
+}
+
+func TestARatingBehindAnOlderLikeWaitsHalfAnHour(t *testing.T) {
+	store, _ := OpenStore(filepath.Join(t.TempDir(), "state.json"))
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	s := &Slurper{Store: store, Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return now }}
+	older := newJob(FromLikedSongs, now)
+	older.ShouldRate, older.Lookup = true, &Lookup{LikedAt: now.Add(-time.Hour)}
+	newer := newJob(FromLikedSongs, now)
+	newer.Stage, newer.ShouldRate, newer.Lookup = StageRating, true, &Lookup{LikedAt: now}
+	_ = store.Update(func(st State) State { return st.WithJob(older).WithJob(newer) })
+	if got := s.rate(t.Context(), newer); !got.NextTry.Equal(now.Add(ratingBehindOlderLikeCheckEvery)) {
+		t.Errorf("next try %v", got.NextTry)
+	}
+}
+
 func TestAdoptLooksUpFilesWithoutIDsByName(t *testing.T) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("no ffmpeg")
