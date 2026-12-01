@@ -49,6 +49,23 @@ func TestFindRecordingReadsSpotifysTitles(t *testing.T) {
 	}
 }
 
+// TestPickReleasePutsCompilationsLast is Killshot, on MusicBrainz on 2026-12-02: a Various Artists compilation came
+// out before Sad Night Dynamite's own mixtape, and slurparr picked it.
+func TestPickReleasePutsCompilationsLast(t *testing.T) {
+	compilation := Release{ID: "100-greatest", Status: "Official", Date: "2020-12-18"}
+	compilation.ReleaseGroup.PrimaryType, compilation.ReleaseGroup.SecondaryTypes = "Album", []string{"Compilation"}
+	mixtape := Release{ID: "mixtape", Status: "Official", Date: "2021-02-26"}
+	mixtape.ReleaseGroup.PrimaryType, mixtape.ReleaseGroup.SecondaryTypes = "Album", []string{"Mixtape/Street"}
+	bootleg := Release{ID: "bootleg", Status: "Bootleg", Date: "2022"}
+	bootleg.ReleaseGroup.PrimaryType = "Single"
+	if got := pickRelease([]Release{compilation, mixtape}); got.ID != "mixtape" {
+		t.Errorf("picked %s over the band's own mixtape", got.ID)
+	}
+	if got := pickRelease([]Release{compilation, bootleg}); got.ID != "bootleg" {
+		t.Errorf("picked %s over even a bootleg", got.ID)
+	}
+}
+
 // TestSearchSongsPutsTheSongAboveMashups uses what MusicBrainz answered for
 // "charli xcx 360" on 2026-11-30, mashups and copies first.
 func TestSearchSongsPutsTheSongAboveMashups(t *testing.T) {

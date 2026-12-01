@@ -69,6 +69,21 @@ func (s *Slurper) syncLikedSongs(ctx context.Context) {
 	}
 }
 
+// knownLikedSongKeys are the liked songs seen before or in the queue, by likedSongKey.
+func (s *Slurper) knownLikedSongKeys() map[string]bool {
+	st := s.Store.Get()
+	known := make(map[string]bool, len(st.Spotify.SeenSongs))
+	for song := range st.Spotify.SeenSongs {
+		known[song] = true
+	}
+	for _, j := range st.Jobs {
+		if j.Lookup != nil {
+			known[likedSongKey(j.Lookup.Artist, j.Lookup.Title)] = true
+		}
+	}
+	return known
+}
+
 // knownLikedSongs are the liked songs seen before or in the queue, by URI.
 func (s *Slurper) knownLikedSongs() map[string]bool {
 	st := s.Store.Get()
