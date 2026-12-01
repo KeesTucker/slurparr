@@ -8,6 +8,7 @@
 	<link rel="stylesheet" href="/static/slurparr.css">
 	<script src="/static/theme.js"></script>
 	<script src="/static/htmx.min.js" defer></script>
+	<script src="/static/sections.js" defer></script>
 </head>
 <body>
 <header class="bar">
@@ -34,8 +35,9 @@
 				<label><input type="radio" name="kind" value="songs" checked><span>Songs</span></label>
 				<label><input type="radio" name="kind" value="albums"><span>Albums</span></label>
 				<label><input type="radio" name="kind" value="artists"><span>Artists</span></label>
+				<label><input type="radio" name="kind" value="library"><span>Library</span></label>
 			</div>
-			<span id="searching" class="indicator muted small">Asking MusicBrainz…</span>
+			<span id="searching" class="indicator muted small">Looking…</span>
 		</form>
 		<div id="results"></div>
 	</section>
@@ -43,18 +45,6 @@
 	<section>
 		<h2>Queue</h2>
 		<div id="queue" hx-get="/queue" hx-trigger="load, every 3s, queue-changed from:body" hx-include="#queue-pages input"></div>
-	</section>
-
-	<section>
-		<h2>Library</h2>
-		<div class="card">
-			<form class="search" hx-get="/library/songs" hx-target="#library-songs"
-				hx-trigger="submit, input changed delay:400ms from:#library-q" hx-indicator="#library-searching">
-				<input id="library-q" name="q" type="search" placeholder="Find a song in the library" autocomplete="off">
-				<span id="library-searching" class="indicator muted small">Looking…</span>
-			</form>
-			<div id="library-songs"></div>
-		</div>
 	</section>
 
 	<section class="two">
@@ -79,11 +69,18 @@
 			<div class="title">{{or .Title .RelativePath}}</div>
 			<div class="muted small">{{with .Artist}}{{.}} · {{end}}{{.RelativePath}}</div>
 		</div>
-		<form class="wrong-song" hx-post="/library/wrong-song" hx-target="this" hx-swap="innerHTML"
-			hx-confirm="Delete {{or .Title .RelativePath}} and download it again?">
-			<input type="hidden" name="path" value="{{.Path}}">
-			<button class="button ghost small">Wrong song</button>
-		</form>
+		<div class="song-actions">
+			<form hx-post="/library/wrong-song" hx-target="closest .song-actions" hx-swap="innerHTML"
+				hx-confirm="Delete {{or .Title .RelativePath}} and download it again?">
+				<input type="hidden" name="path" value="{{.Path}}">
+				<button class="button outline small">Wrong song</button>
+			</form>
+			<form hx-post="/library/delete" hx-target="closest .song-actions" hx-swap="innerHTML"
+				hx-confirm="Delete {{or .Title .RelativePath}} for good?">
+				<input type="hidden" name="path" value="{{.Path}}">
+				<button class="button ghost small">Delete</button>
+			</form>
+		</div>
 	</li>{{end}}
 </ul>{{end}}
 {{end}}

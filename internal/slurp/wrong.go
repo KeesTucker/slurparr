@@ -18,13 +18,8 @@ func (s *Slurper) WrongSong(ctx context.Context, path string) error {
 	if !isInLibrary {
 		return errors.New("that file isn't in the library")
 	}
-	if err := s.Library.Delete(path); err != nil {
+	if err := s.DeleteSong(ctx, path); err != nil {
 		return err
-	}
-	if s.Plex != nil {
-		if err := s.Plex.Scan(ctx, s.plexPath(filepath.Dir(path))); err != nil {
-			s.Log.Warn("asking Plex to scan", "folder", filepath.Dir(path), "err", err)
-		}
 	}
 	now := s.Now()
 	isOwnedByAJob := false
@@ -45,6 +40,22 @@ func (s *Slurper) WrongSong(ctx context.Context, path string) error {
 		return err
 	}
 	return s.queueAgain(song)
+}
+
+// DeleteSong deletes a library file for good and has Plex scan its folder so the song leaves Plexamp too.
+func (s *Slurper) DeleteSong(ctx context.Context, path string) error {
+	if _, isInLibrary := s.Library.Song(path); !isInLibrary {
+		return errors.New("that file isn't in the library")
+	}
+	if err := s.Library.Delete(path); err != nil {
+		return err
+	}
+	if s.Plex != nil {
+		if err := s.Plex.Scan(ctx, s.plexPath(filepath.Dir(path))); err != nil {
+			s.Log.Warn("asking Plex to scan", "folder", filepath.Dir(path), "err", err)
+		}
+	}
+	return nil
 }
 
 // queueAgain queues a deleted song no job filed, by its recording if it has one, else by its title and artist.
