@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.0](https://github.com/KeesTucker/slurparr/compare/v1.2.0...v1.3.0) (2026-12-01)
+
+
+### Features
+
+* rate liked songs oldest first and keep ratings given by hand ([#16](https://github.com/KeesTucker/slurparr/issues/16)) ([55e33cd](https://github.com/KeesTucker/slurparr/commit/55e33cdfa78908f18c754426d4cff936a1a92d55))
+* sync liked songs from spotify's api instead of the export ([#14](https://github.com/KeesTucker/slurparr/issues/14)) ([a85a597](https://github.com/KeesTucker/slurparr/commit/a85a597081828dce781d7a567629d8c653b67157))
+
 ## [1.2.0](https://github.com/KeesTucker/slurparr/compare/v1.1.2...v1.2.0) (2026-12-01)
 
 
