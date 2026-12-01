@@ -9,22 +9,92 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
 
 	"github.com/KeesTucker/slurparr/internal/tag"
+	"github.com/KeesTucker/slurparr/internal/words"
 )
 
-// Library is the music folder. Its index maps recording MBIDs to files.
+// Library is the music folder. Its index maps recording MBIDs to files, and
+// songs lists every file for searching.
 type Library struct {
 	Root string
 
 	mu    sync.Mutex
 	index map[string]string
+	songs map[string]Song
 }
 
-func New(root string) *Library { return &Library{Root: root, index: map[string]string{}} }
+func New(root string) *Library {
+	return &Library{Root: root, index: map[string]string{}, songs: map[string]Song{}}
+}
+
+// Song is one file in the library, as its tags name it. RecordingID is "" for a file without MusicBrainz IDs.
+type Song struct {
+	Path        string
+	RecordingID string
+	Title       string
+	Artist      string
+}
+
+// RelativePath is where the song is under the library's root.
+func (s Song) RelativePath(root string) string {
+	rel, err := filepath.Rel(root, s.Path)
+	if err != nil {
+		return s.Path
+	}
+	return rel
+}
+
+// mostSearchResults keeps a search for one common word from listing the whole library.
+const mostSearchResults = 50
+
+// Search finds the songs whose title, artist or path has every word typed, sorted by path.
+func (l *Library) Search(typed string) []Song {
+	typedWords := words.Split(typed)
+	if len(typedWords) == 0 {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var found []Song
+	for _, song := range l.songs {
+		songWords := words.Set(song.Title + " " + song.Artist + " " + song.RelativePath(l.Root))
+		hasEveryWord := words.ShareOfWordsIn(typedWords, songWords) == 1
+		if hasEveryWord {
+			found = append(found, song)
+		}
+	}
+	sort.Slice(found, func(a, b int) bool { return found[a].Path < found[b].Path })
+	return found[:min(len(found), mostSearchResults)]
+}
+
+// Song is the library's file at path, if it has one.
+func (l *Library) Song(path string) (Song, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	song, ok := l.songs[path]
+	return song, ok
+}
+
+// Delete removes a song's file and forgets it, with any folders left empty.
+func (l *Library) Delete(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	l.mu.Lock()
+	song := l.songs[path]
+	delete(l.songs, path)
+	if song.RecordingID != "" && l.index[song.RecordingID] == path {
+		delete(l.index, song.RecordingID)
+	}
+	l.mu.Unlock()
+	l.RemoveEmptyFolders(filepath.Dir(path))
+	return nil
+}
 
 // RelativePath is where a song goes, the way Lidarr laid the library out:
 // "Artist/Album (2024)/03 - Title.flac", "01-03 - Title" past one disc.
@@ -53,11 +123,14 @@ func (l *Library) Add(from, rel, recordingID string) (string, error) {
 	if err := move(from, to); err != nil {
 		return "", err
 	}
+	ids, _ := tag.Read(to)
+	l.mu.Lock()
 	if recordingID != "" {
-		l.mu.Lock()
 		l.index[recordingID] = to
-		l.mu.Unlock()
 	}
+	delete(l.songs, from)
+	l.songs[to] = Song{Path: to, RecordingID: recordingID, Title: ids.Title, Artist: ids.Artist}
+	l.mu.Unlock()
 	return to, nil
 }
 
@@ -72,6 +145,7 @@ func (l *Library) Has(recordingID string) (string, bool) {
 // Index reads every file's recording ID. Files without one go to untagged.
 func (l *Library) Index() (untagged []string, err error) {
 	index := map[string]string{}
+	songs := map[string]Song{}
 	err = filepath.WalkDir(l.Root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
@@ -80,6 +154,7 @@ func (l *Library) Index() (untagged []string, err error) {
 		if errors.Is(err, tag.ErrUnsupported) {
 			return nil
 		}
+		songs[path] = Song{Path: path, RecordingID: ids.RecordingID, Title: ids.Title, Artist: ids.Artist}
 		if err != nil || ids.RecordingID == "" {
 			untagged = append(untagged, path)
 			return nil
@@ -88,7 +163,7 @@ func (l *Library) Index() (untagged []string, err error) {
 		return nil
 	})
 	l.mu.Lock()
-	l.index = index
+	l.index, l.songs = index, songs
 	l.mu.Unlock()
 	return untagged, err
 }
