@@ -299,6 +299,34 @@ func TestSoundsLikeAnotherSongOnlyWhenNothingItSoundsLikeIsTheTrack(t *testing.T
 
 // TestASongOnACompilationIsSearchedByItsOwnArtist is Killshot: filed under Various Artists, it searched "various
 // artists killshot" and took a house track off another compilation.
+func TestATitleOfSingleLettersIsSearchedByItsAlbum(t *testing.T) {
+	song := Job{Tracks: []WantedTrack{{Tags: tag.Tags{Title: "I.M.G.", Album: "The Rise & Fall of Loverboy"}, ArtistFolder: "Sir Sly", SongArtist: "Sir Sly"}}}
+	if got := searchText(song); got != "*ir *ly the rise and fall of loverboy" {
+		t.Errorf("searched %q", got)
+	}
+}
+
+func TestRetryForgetsTheTriedFoldersButTheDailyRetryKeepsThem(t *testing.T) {
+	store, _ := OpenStore(filepath.Join(t.TempDir(), "state.json"))
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	s := &Slurper{Store: store, Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return now }}
+	job := newJob(FromLikedSongs, now)
+	job.Stage, job.Note, job.Tried = StageFailed, noteNothingOnSoulseek, []string{`peer|m\Magic Whatever`}
+	job.Tracks = []WantedTrack{{Tags: tag.Tags{Title: "Save This City"}, SongArtist: "Magic Whatever"}}
+	job = job.unfound(now)
+	_ = store.Update(func(st State) State { return st.WithJob(job) })
+
+	now = now.Add(25 * time.Hour)
+	s.searchAgainWhereDue()
+	if got, _ := store.Get().Job(job.ID); len(got.Tried) != 1 {
+		t.Errorf("the daily retry forgot the tried folders: %v", got.Tried)
+	}
+	_ = s.Retry(job.ID)
+	if got, _ := store.Get().Job(job.ID); len(got.Tried) != 0 {
+		t.Errorf("Retry kept the tried folders: %v", got.Tried)
+	}
+}
+
 func TestASongOnACompilationIsSearchedByItsOwnArtist(t *testing.T) {
 	song := Job{Tracks: []WantedTrack{{Tags: tag.Tags{Title: "Killshot"}, ArtistFolder: "Various Artists", SongArtist: "Sad Night Dynamite"}}}
 	if got := searchText(song); got != "*ad *ight *ynamite killshot" {
