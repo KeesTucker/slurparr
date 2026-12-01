@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.0](https://github.com/KeesTucker/slurparr/compare/v1.3.0...v1.4.0) (2026-12-01)
+
+
+### Features
+
+* search unfound songs daily for 90 days and adopt files without ids by name ([#17](https://github.com/KeesTucker/slurparr/issues/17)) ([1c1f056](https://github.com/KeesTucker/slurparr/commit/1c1f05668aaf3318972b9fda618a3ad26f5354a5))
+
 ## [1.3.0](https://github.com/KeesTucker/slurparr/compare/v1.2.0...v1.3.0) (2026-12-01)
 
 
