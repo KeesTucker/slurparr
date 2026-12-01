@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // ErrTrackNotFound is a file Plex hasn't scanned in yet.
@@ -60,9 +61,32 @@ type plexTrack struct {
 // drops it.
 func (t plexTrack) isRated() bool { return t.UserRating != nil && *t.UserRating > 0 }
 
-// findTrack finds a track by title, then by file, since Plex can't look a
-// track up by its path.
+// findTrack finds a track by title, then by file, since Plex can't look a track up by its path. Missing on the
+// whole title it tries the title's longest word: Plex had "I’m Waiting for the Man" with a curly apostrophe, the
+// search asked for Spotify's "I'm", and every newer like waited 6 hours behind it.
 func (c *Client) findTrack(ctx context.Context, file, title string) (plexTrack, error) {
+	track, err := c.findTrackTitled(ctx, file, title)
+	longestWord := longestWordOf(title)
+	isWorthAnotherTry := errors.Is(err, ErrTrackNotFound) && longestWord != "" && longestWord != title
+	if isWorthAnotherTry {
+		return c.findTrackTitled(ctx, file, longestWord)
+	}
+	return track, err
+}
+
+// longestWordOf is title's longest run of letters and digits, "" with none.
+func longestWordOf(title string) string {
+	longest := ""
+	for _, word := range strings.FieldsFunc(title, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		if len([]rune(word)) > len([]rune(longest)) {
+			longest = word
+		}
+	}
+	return longest
+}
+
+// findTrackTitled asks Plex for tracks whose title holds titled and picks the one at file.
+func (c *Client) findTrackTitled(ctx context.Context, file, titled string) (plexTrack, error) {
 	var body struct {
 		MediaContainer struct {
 			Metadata []struct {
@@ -76,7 +100,7 @@ func (c *Client) findTrack(ctx context.Context, file, title string) (plexTrack, 
 			} `json:"Metadata"`
 		} `json:"MediaContainer"`
 	}
-	q := url.Values{"type": {"10"}, "title": {title}}
+	q := url.Values{"type": {"10"}, "title": {titled}}
 	if err := c.do(ctx, http.MethodGet, "/library/sections/"+c.sectionID+"/all", q, &body); err != nil {
 		return plexTrack{}, err
 	}

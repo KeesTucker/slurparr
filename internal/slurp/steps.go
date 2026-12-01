@@ -24,8 +24,9 @@ const (
 	downloadCheckEvery  = 10 * time.Second
 	stalledAfter        = 30 * time.Minute
 	syncthingWaitsUntil = 2 * time.Hour
-	ratingWaitsUntil    = 6 * time.Hour
-	ratingCheckEvery    = 5 * time.Minute
+	// ratingWaitsUntil is short because every newer like waits behind a song Plex hasn't found.
+	ratingWaitsUntil = time.Hour
+	ratingCheckEvery = 5 * time.Minute
 	// ratingBehindOlderLikeCheckEvery is slower: on 2026-12-02, 596 songs behind older likes rechecking every 5
 	// minutes took nearly every slot, and the lookups those likes waited on barely ran.
 	ratingBehindOlderLikeCheckEvery = 30 * time.Minute
