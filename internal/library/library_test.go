@@ -25,6 +25,9 @@ func TestSearchNeedsEveryWordAndDeleteForgetsTheFile(t *testing.T) {
 	if found := l.Search("killshot dynamite"); len(found) != 1 || found[0].Path != killshot {
 		t.Errorf("killshot dynamite found %+v", found)
 	}
+	if err := l.Delete(filepath.Join(root, "..", "elsewhere.mp3")); err == nil {
+		t.Error("deleted a file the library doesn't list")
+	}
 	if err := l.Delete(killshot); err != nil {
 		t.Fatal(err)
 	}

@@ -80,19 +80,27 @@ func (l *Library) Song(path string) (Song, bool) {
 	return song, ok
 }
 
-// Delete removes a song's file and forgets it, with any folders left empty.
+// Delete removes a song's file and forgets it, with any folders left empty. path comes from the page, so only a
+// file the library lists is deleted, by the path it listed.
 func (l *Library) Delete(path string) error {
-	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	l.mu.Lock()
+	song, isListed := l.songs[path]
+	l.mu.Unlock()
+	rel, err := filepath.Rel(l.Root, song.Path)
+	isUnderRoot := err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	if !isListed || !isUnderRoot {
+		return errors.New("that file isn't in the library")
+	}
+	if err := os.Remove(song.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	l.mu.Lock()
-	song := l.songs[path]
-	delete(l.songs, path)
-	if song.RecordingID != "" && l.index[song.RecordingID] == path {
+	delete(l.songs, song.Path)
+	if song.RecordingID != "" && l.index[song.RecordingID] == song.Path {
 		delete(l.index, song.RecordingID)
 	}
 	l.mu.Unlock()
-	l.RemoveEmptyFolders(filepath.Dir(path))
+	l.RemoveEmptyFolders(filepath.Dir(song.Path))
 	return nil
 }
 
