@@ -26,6 +26,9 @@ const (
 	syncthingWaitsUntil = 2 * time.Hour
 	ratingWaitsUntil    = 6 * time.Hour
 	ratingCheckEvery    = 5 * time.Minute
+	// ratingBehindOlderLikeCheckEvery is slower: on 2026-12-02, 596 songs behind older likes rechecking every 5
+	// minutes took nearly every slot, and the lookups those likes waited on barely ran.
+	ratingBehindOlderLikeCheckEvery = 30 * time.Minute
 	// searchesAllowed is how many times a job searches before giving up:
 	// every failed folder sends it back to search.
 	searchesAllowed = 4
@@ -398,7 +401,7 @@ func (s *Slurper) file(ctx context.Context, job Job) Job {
 func (s *Slurper) rate(ctx context.Context, job Job) Job {
 	now := s.Now()
 	if older, isWaiting := s.olderLikedSongOnItsWay(job); isWaiting {
-		return job.waitUntil(now.Add(ratingCheckEvery), "rating after the older like "+older.Title)
+		return job.waitUntil(now.Add(ratingBehindOlderLikeCheckEvery), "rating after the older like "+older.Title)
 	}
 	tracks := append([]WantedTrack(nil), job.Tracks...)
 	allRated := true
