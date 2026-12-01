@@ -352,16 +352,21 @@ func (s *Slurper) file(ctx context.Context, job Job) Job {
 	return job.moveTo(StageDone, note, now)
 }
 
-// rate gives each of the job's songs four stars once Plex has scanned it in.
+// rate gives each of the job's songs four stars once Plex has scanned it in,
+// leaving any song already rated by hand. Liked songs are rated in the order
+// they were liked, so it waits while an older one is still on its way.
 func (s *Slurper) rate(ctx context.Context, job Job) Job {
 	now := s.Now()
+	if older, isWaiting := s.olderLikedSongOnItsWay(job); isWaiting {
+		return job.waitUntil(now.Add(ratingCheckEvery), "rating after the older like "+older.Title)
+	}
 	tracks := append([]WantedTrack(nil), job.Tracks...)
 	allRated := true
 	for i, t := range tracks {
 		if t.Path == "" || t.IsRated {
 			continue
 		}
-		err := s.Plex.Rate(ctx, s.plexPath(t.Path), t.Tags.Title, fourStars)
+		_, err := s.Plex.RateUnlessRated(ctx, s.plexPath(t.Path), t.Tags.Title, fourStars)
 		switch {
 		case err == nil:
 			tracks[i].IsRated = true
@@ -380,6 +385,22 @@ func (s *Slurper) rate(ctx context.Context, job Job) Job {
 		return job.moveTo(StageDone, "Plex never scanned it in, so it isn't rated", now)
 	}
 	return job.waitUntil(now.Add(ratingCheckEvery), "waiting for Plex to scan it in")
+}
+
+// olderLikedSongOnItsWay is a song liked before job's that still has work to
+// do on its own. One waiting on Kees to pick a folder doesn't hold the rest up.
+func (s *Slurper) olderLikedSongOnItsWay(job Job) (Job, bool) {
+	if job.Lookup == nil {
+		return Job{}, false
+	}
+	for _, other := range s.Store.Get().Jobs {
+		isOlderLike := other.ID != job.ID && other.ShouldRate && other.Lookup != nil &&
+			other.Lookup.LikedAt.Before(job.Lookup.LikedAt)
+		if isOlderLike && other.Stage.IsActive() {
+			return other, true
+		}
+	}
+	return Job{}, false
 }
 
 func firstKey(files map[int]slskd.File) int {

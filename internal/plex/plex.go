@@ -35,25 +35,40 @@ func (c *Client) Scan(ctx context.Context, folder string) error {
 	return c.do(ctx, http.MethodGet, "/library/sections/"+c.sectionID+"/refresh", q, nil)
 }
 
-// Rate gives the track at file (as Plex sees it) a rating out of 10:
-// Plexamp's stars are halves, so 8 is four stars.
-func (c *Client) Rate(ctx context.Context, file, title string, rating int) error {
-	key, err := c.trackKey(ctx, file, title)
+// RateUnlessRated gives the track at file (as Plex sees it) a rating out of
+// 10, Plexamp's stars being halves so 8 is four stars, unless it has one
+// already: a rating given by hand stays. It says whether it rated.
+func (c *Client) RateUnlessRated(ctx context.Context, file, title string, rating int) (bool, error) {
+	track, err := c.findTrack(ctx, file, title)
 	if err != nil {
-		return err
+		return false, err
 	}
-	q := url.Values{"key": {key}, "identifier": {"com.plexapp.plugins.library"}, "rating": {fmt.Sprint(rating)}}
-	return c.do(ctx, http.MethodPut, "/:/rate", q, nil)
+	if track.isRated() {
+		return false, nil
+	}
+	q := url.Values{"key": {track.RatingKey}, "identifier": {"com.plexapp.plugins.library"}, "rating": {fmt.Sprint(rating)}}
+	return true, c.do(ctx, http.MethodPut, "/:/rate", q, nil)
 }
 
-// trackKey finds a track's ratingKey by title, then by file, since Plex
-// can't look a track up by its path.
-func (c *Client) trackKey(ctx context.Context, file, title string) (string, error) {
+// plexTrack is a track's ratingKey and its user rating, nil when unrated.
+type plexTrack struct {
+	RatingKey  string   `json:"ratingKey"`
+	UserRating *float64 `json:"userRating"`
+}
+
+// isRated says the track has a rating. Plex keeps a cleared one as 0, or
+// drops it.
+func (t plexTrack) isRated() bool { return t.UserRating != nil && *t.UserRating > 0 }
+
+// findTrack finds a track by title, then by file, since Plex can't look a
+// track up by its path.
+func (c *Client) findTrack(ctx context.Context, file, title string) (plexTrack, error) {
 	var body struct {
 		MediaContainer struct {
 			Metadata []struct {
-				RatingKey string `json:"ratingKey"`
-				Media     []struct {
+				RatingKey  string   `json:"ratingKey"`
+				UserRating *float64 `json:"userRating"`
+				Media      []struct {
 					Part []struct {
 						File string `json:"file"`
 					} `json:"Part"`
@@ -63,18 +78,18 @@ func (c *Client) trackKey(ctx context.Context, file, title string) (string, erro
 	}
 	q := url.Values{"type": {"10"}, "title": {title}}
 	if err := c.do(ctx, http.MethodGet, "/library/sections/"+c.sectionID+"/all", q, &body); err != nil {
-		return "", err
+		return plexTrack{}, err
 	}
 	for _, m := range body.MediaContainer.Metadata {
 		for _, media := range m.Media {
 			for _, p := range media.Part {
 				if p.File == file {
-					return m.RatingKey, nil
+					return plexTrack{RatingKey: m.RatingKey, UserRating: m.UserRating}, nil
 				}
 			}
 		}
 	}
-	return "", ErrTrackNotFound
+	return plexTrack{}, ErrTrackNotFound
 }
 
 func (c *Client) do(ctx context.Context, method, path string, q url.Values, out any) error {
