@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/KeesTucker/slurparr/internal/match"
 	"github.com/KeesTucker/slurparr/internal/slskd"
 	"github.com/KeesTucker/slurparr/internal/slurp"
+	"github.com/KeesTucker/slurparr/internal/spotify"
 	"github.com/KeesTucker/slurparr/web"
 )
 
@@ -54,6 +56,39 @@ func TestQueuePagesListsAndKeepsAPageInRange(t *testing.T) {
 	}
 }
 
+// TestSpotifyCallbackNeedsItsOwnLogin links nothing from a login the page didn't start, and sends its own to
+// Spotify with a state the callback then takes.
+func TestSpotifyCallbackNeedsItsOwnLogin(t *testing.T) {
+	store, err := slurp.OpenStore(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	templates, _ := fs.Sub(web.Files, "templates")
+	static, _ := fs.Sub(web.Files, "static")
+	client := spotify.New("app", "shh", "https://slurp.example/spotify/callback", nil)
+	s := &Server{Slurper: &slurp.Slurper{Store: store, Spotify: client}, Templates: templates, Static: static, Log: slog.New(slog.DiscardHandler), Context: t.Context()}
+	h, err := s.Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
+		return rec
+	}
+	if rec := get("/spotify/callback?code=c&state=forged"); rec.Code != http.StatusBadRequest {
+		t.Errorf("a forged login got %d", rec.Code)
+	}
+	login := get("/spotify/link")
+	to, _ := url.Parse(login.Header().Get("Location"))
+	if login.Code != http.StatusFound || to.Host != "accounts.spotify.com" || to.Query().Get("state") == "" {
+		t.Errorf("link sent %d to %s", login.Code, to)
+	}
+	if store.Get().Spotify.IsLinked() {
+		t.Error("linked without a code")
+	}
+}
+
 // TestPagesRender renders the page and the queue with a job in every stage,
 // so a template mistake fails here and not in the browser.
 func TestPagesRender(t *testing.T) {
@@ -84,6 +119,7 @@ func TestPagesRender(t *testing.T) {
 		"/queue":                "Pick a folder",
 		"/jobs/choosing/choose": "01 - x.flac",
 		"/library":              "Library",
+		"/spotify":              "SPOTIFY_CLIENT_ID",
 		"/static/htmx.min.js":   "htmx",
 	} {
 		rec := httptest.NewRecorder()

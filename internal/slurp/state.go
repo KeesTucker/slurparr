@@ -20,6 +20,36 @@ type State struct {
 	PlaylistsDone map[string]time.Time `json:"playlistsDone"`
 	PlaylistsAt   time.Time            `json:"playlistsAt"`
 	Adopt         Adopt                `json:"adopt"`
+	Spotify       SpotifyLink          `json:"spotify"`
+}
+
+// SpotifyLink is the Spotify account whose liked songs are downloaded.
+type SpotifyLink struct {
+	// RefreshToken is what each sync reads the liked songs with, "" till the
+	// account is linked.
+	RefreshToken string `json:"refreshToken,omitempty"`
+	// Seen are the liked songs ever queued, by Spotify URI, so clearing done
+	// jobs doesn't queue them again.
+	Seen     map[string]bool `json:"seen,omitempty"`
+	SyncedAt time.Time       `json:"syncedAt"`
+	// Problem is why the last sync failed, "" when it didn't.
+	Problem string `json:"problem,omitempty"`
+}
+
+// IsLinked says a Spotify account is linked.
+func (l SpotifyLink) IsLinked() bool { return l.RefreshToken != "" }
+
+// withSeen is l with uris marked as queued.
+func (l SpotifyLink) withSeen(uris []string) SpotifyLink {
+	seen := make(map[string]bool, len(l.Seen)+len(uris))
+	for uri := range l.Seen {
+		seen[uri] = true
+	}
+	for _, uri := range uris {
+		seen[uri] = true
+	}
+	l.Seen = seen
+	return l
 }
 
 // Job looks up the job with id.

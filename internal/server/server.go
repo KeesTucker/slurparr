@@ -3,6 +3,8 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"html/template"
 	"io/fs"
@@ -11,11 +13,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/KeesTucker/slurparr/internal/musicbrainz"
 	"github.com/KeesTucker/slurparr/internal/slurp"
-	"github.com/KeesTucker/slurparr/internal/spotify"
 )
 
 type Server struct {
@@ -26,7 +28,15 @@ type Server struct {
 	// Context is what background work (the adopt pass) runs under.
 	Context context.Context
 
-	pages *template.Template
+	pages        *template.Template
+	mu           sync.Mutex
+	spotifyLogin spotifyLogin
+}
+
+// spotifyLogin is a Spotify login started on the page, which its callback must match.
+type spotifyLogin struct {
+	State string
+	Until time.Time
 }
 
 func (s *Server) Handler() (http.Handler, error) {
@@ -50,7 +60,11 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.HandleFunc("POST /jobs/{id}/remove", s.jobAction((*slurp.Slurper).Remove))
 	mux.HandleFunc("POST /jobs/clear-done", s.clearDone)
 	mux.HandleFunc("POST /jobs/retry-failed", s.retryFailed)
-	mux.HandleFunc("POST /liked-songs", s.importLikedSongs)
+	mux.HandleFunc("GET /spotify", s.spotify)
+	mux.HandleFunc("GET /spotify/link", s.linkSpotify)
+	mux.HandleFunc("GET /spotify/callback", s.spotifyCallback)
+	mux.HandleFunc("POST /spotify/sync", s.syncLikedSongs)
+	mux.HandleFunc("POST /spotify/unlink", s.unlinkSpotify)
 	mux.HandleFunc("GET /library", s.library)
 	mux.HandleFunc("POST /library/adopt", s.adopt)
 	return mux, nil
@@ -272,25 +286,81 @@ func (s *Server) retryFailed(w http.ResponseWriter, r *http.Request) {
 	s.queue(w, r)
 }
 
-func (s *Server) importLikedSongs(w http.ResponseWriter, r *http.Request) {
-	file, _, err := r.FormFile("library")
-	if err != nil {
-		s.fail(w, fmt.Errorf("pick YourLibrary.json first"))
+// spotifyView is the liked songs card: whether the app's set up and linked, and how the last sync went.
+type spotifyView struct {
+	IsSetUp  bool
+	IsLinked bool
+	SyncedAt time.Time
+	Seen     int
+	Problem  string
+}
+
+func (s *Server) spotify(w http.ResponseWriter, _ *http.Request) {
+	link := s.Slurper.Store.Get().Spotify
+	s.render(w, "spotify", spotifyView{
+		IsSetUp: s.Slurper.Spotify != nil, IsLinked: link.IsLinked(),
+		SyncedAt: link.SyncedAt, Seen: len(link.Seen), Problem: link.Problem,
+	})
+}
+
+// spotifyLoginLasts is how long a login started on the page can come back.
+const spotifyLoginLasts = 10 * time.Minute
+
+// linkSpotify sends the browser to Spotify's login, with a state the callback must bring back so no other site can
+// link an account of its own.
+func (s *Server) linkSpotify(w http.ResponseWriter, r *http.Request) {
+	if s.Slurper.Spotify == nil {
+		http.Error(w, "set SPOTIFY_CLIENT_ID, SPOTIFY_CLIENT_SECRET and SPOTIFY_REDIRECT_URL first", http.StatusNotFound)
 		return
 	}
-	defer func() { _ = file.Close() }()
-	tracks, err := spotify.LikedSongs(file)
-	if err != nil {
+	stateBytes := make([]byte, 16)
+	if _, err := rand.Read(stateBytes); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	state := hex.EncodeToString(stateBytes)
+	s.mu.Lock()
+	s.spotifyLogin = spotifyLogin{State: state, Until: time.Now().Add(spotifyLoginLasts)}
+	s.mu.Unlock()
+	http.Redirect(w, r, s.Slurper.Spotify.AuthorizeURL(state), http.StatusFound)
+}
+
+func (s *Server) spotifyCallback(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	login := s.spotifyLogin
+	s.spotifyLogin = spotifyLogin{}
+	s.mu.Unlock()
+	query := r.URL.Query()
+	isLoginOurs := login.State != "" && query.Get("state") == login.State && time.Now().Before(login.Until)
+	if s.Slurper.Spotify == nil || !isLoginOurs {
+		http.Error(w, "that Spotify login wasn't started here, or took too long: link it again from the page", http.StatusBadRequest)
+		return
+	}
+	if refusal := query.Get("error"); refusal != "" {
+		http.Error(w, "Spotify said: "+refusal, http.StatusBadRequest)
+		return
+	}
+	if err := s.Slurper.LinkSpotify(r.Context(), query.Get("code")); err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	http.Redirect(w, r, "/", http.StatusFound)
+}
+
+func (s *Server) syncLikedSongs(w http.ResponseWriter, r *http.Request) {
+	if err := s.Slurper.SyncLikedSongsNow(); err != nil {
 		s.fail(w, err)
 		return
 	}
-	added, err := s.Slurper.ImportLikedSongs(tracks)
-	if err != nil {
+	s.spotify(w, r)
+}
+
+func (s *Server) unlinkSpotify(w http.ResponseWriter, r *http.Request) {
+	if err := s.Slurper.UnlinkSpotify(); err != nil {
 		s.fail(w, err)
 		return
 	}
-	w.Header().Set("HX-Trigger", "queue-changed")
-	s.render(w, "imported", map[string]int{"Liked": len(tracks), "Added": added})
+	s.spotify(w, r)
 }
 
 type libraryView struct {
