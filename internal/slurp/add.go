@@ -85,13 +85,20 @@ func (s *Slurper) addUnlessQueued(job Job, isSame func(Job) bool) (Job, error) {
 // IsAlreadyQueued says Add found the same thing already in the queue.
 func IsAlreadyQueued(err error) bool { return errors.Is(err, errAlreadyQueued) }
 
-// Retry sends a failed job back to the start, keeping the folders it tried.
+// Retry sends a job back to the start with every folder open to it again, since a peer that was offline or stalled
+// once may not be now. Save This City's only FLAC sat in its tried list, so it failed with the file on offer.
 func (s *Slurper) Retry(jobID string) error {
 	now := s.Now()
-	return s.Store.UpdateJob(jobID, func(j Job) Job { return j.sentBackToStart(now) })
+	return s.Store.UpdateJob(jobID, func(j Job) Job { return j.withTriedFoldersForgotten().sentBackToStart(now) })
 }
 
-// RetryFailed sends every failed job back to the start in one go.
+// withTriedFoldersForgotten is j with its tried folders open to it again.
+func (j Job) withTriedFoldersForgotten() Job {
+	j.Tried = nil
+	return j
+}
+
+// RetryFailed sends every failed job back to the start in one go, as Retry does.
 func (s *Slurper) RetryFailed() error {
 	now := s.Now()
 	return s.Store.Update(func(st State) State {
@@ -99,7 +106,7 @@ func (s *Slurper) RetryFailed() error {
 		for i, j := range st.Jobs {
 			isFailed := j.Stage == StageFailed
 			if isFailed {
-				j = j.sentBackToStart(now)
+				j = j.withTriedFoldersForgotten().sentBackToStart(now)
 			}
 			jobs[i] = j
 		}

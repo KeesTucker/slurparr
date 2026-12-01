@@ -89,7 +89,7 @@ func (j Job) withWrongTrackAt(path string) Job {
 	return j
 }
 
-// RetryWaiting sends every job waiting on a folder pick back to search.
+// RetryWaiting sends every job waiting on a folder pick back to the start, as Retry does.
 func (s *Slurper) RetryWaiting() error {
 	now := s.Now()
 	return s.Store.Update(func(st State) State {
@@ -97,7 +97,7 @@ func (s *Slurper) RetryWaiting() error {
 		for i, j := range st.Jobs {
 			isWaiting := j.Stage == StageChoosing
 			if isWaiting {
-				j = j.sentBackToStart(now)
+				j = j.withTriedFoldersForgotten().sentBackToStart(now)
 			}
 			jobs[i] = j
 		}

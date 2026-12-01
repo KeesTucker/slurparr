@@ -176,11 +176,22 @@ func (s *Slurper) search(ctx context.Context, job Job) Job {
 func searchText(job Job) string {
 	t := job.Tracks[job.missingTracks()[0]]
 	name := t.Tags.Title
-	if job.IsAlbum() {
+	if job.IsAlbum() || !hasWordSoulseekSearches(name) && t.Tags.Album != "" {
 		name = t.Tags.Album
 	}
 	artist := wildcardedWords(words.Split(artistOf(job, t)))
 	return strings.Join(append(artist, words.Split(withoutFeatures(name))...), " ")
+}
+
+// hasWordSoulseekSearches says name has a word longer than a letter. Soulseek skips single letters, so Sir Sly's
+// "I.M.G." searched only the wildcarded artist and got thousands of other songs; its album finds it.
+func hasWordSoulseekSearches(name string) bool {
+	for _, w := range words.Split(withoutFeatures(name)) {
+		if len([]rune(w)) > 1 {
+			return true
+		}
+	}
+	return false
 }
 
 // artistOf is who to search and match a track by: the album's artist for an album, whose folders are named after

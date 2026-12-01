@@ -169,8 +169,10 @@ func lengthScore(wantSeconds, haveSeconds int) (score float64, ok, isKnown bool)
 	}
 }
 
-// formatScore prefers FLAC, then 320 MP3. Other formats aren't taken: the
-// tagger only writes FLAC and MP3.
+// formatScore prefers FLAC, then 320 MP3. An MP3 under 192 kbps is taken last, as some songs only exist as an
+// uploader's poor rip and Kees would rather have that than nothing; it scores below a 192 by more than a peer's
+// score swings, so a busy peer's good copy still wins. Other formats aren't taken: the tagger only writes FLAC and
+// MP3.
 func formatScore(f slskd.File) (float64, bool) {
 	switch f.Extension() {
 	case "flac":
@@ -185,6 +187,8 @@ func formatScore(f slskd.File) (float64, bool) {
 			return 0.5, true
 		case f.BitRate >= 192:
 			return 0.4, true
+		default:
+			return -1.2, true
 		}
 	}
 	return 0, false

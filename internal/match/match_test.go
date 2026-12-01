@@ -28,6 +28,19 @@ func TestRankPrefersTheRightVersionInFLAC(t *testing.T) {
 	}
 }
 
+// TestALowBitrateMP3IsTakenLast is Cook Thugless's Mosh Pit, only ever on Soulseek at 137 kbps.
+func TestALowBitrateMP3IsTakenLast(t *testing.T) {
+	want := []Want{{Artist: "Cook Thugless", Title: "Mosh Pit", LengthSeconds: 159}}
+	poorRip := peer("poor", true, slskd.File{Filename: `m\Cook Thugless\Mosh Pit\Mosh Pit.mp3`, BitRate: 137, LengthSeconds: 159})
+	if ranked := Rank(want, []slskd.Response{poorRip}, nil); len(ranked) != 1 || !ranked[0].IsSure {
+		t.Fatalf("the only copy wasn't taken: %+v", ranked)
+	}
+	good := peer("good", false, slskd.File{Filename: `m\Cook Thugless\Mosh Pit.mp3`, BitRate: 192, LengthSeconds: 159})
+	if ranked := Rank(want, []slskd.Response{poorRip, good}, nil); ranked[0].Username != "good" {
+		t.Errorf("took the %s copy over a 192", ranked[0].Username)
+	}
+}
+
 func TestRankSkipsFoldersThatFailed(t *testing.T) {
 	want := []Want{{Artist: "Yeat", Title: "ILUV", LengthSeconds: 120}}
 	responses := []slskd.Response{peer("a", true, slskd.File{Filename: `x\Yeat\ILUV.flac`, LengthSeconds: 120})}
