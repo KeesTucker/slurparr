@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/KeesTucker/slurparr/internal/acoustid"
 	"github.com/KeesTucker/slurparr/internal/library"
 	"github.com/KeesTucker/slurparr/internal/listenbrainz"
 	"github.com/KeesTucker/slurparr/internal/musicbrainz"
@@ -73,6 +74,9 @@ func run(log *slog.Logger) error {
 	if id, secret, redirectURL := os.Getenv("SPOTIFY_CLIENT_ID"), os.Getenv("SPOTIFY_CLIENT_SECRET"), os.Getenv("SPOTIFY_REDIRECT_URL"); id != "" && secret != "" && redirectURL != "" {
 		slurper.Spotify = spotify.New(id, secret, redirectURL, nil)
 	}
+	if key := os.Getenv("ACOUSTID_API_KEY"); key != "" {
+		slurper.AcoustID = acoustid.New(key, nil)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -95,7 +99,7 @@ func run(log *slog.Logger) error {
 			stop()
 		}
 	}()
-	log.Info("starting", "addr", srv.Addr, "plex", slurper.Plex != nil, "listenbrainz", slurper.Config.ListenBrainzUser, "spotify", slurper.Spotify != nil)
+	log.Info("starting", "addr", srv.Addr, "plex", slurper.Plex != nil, "listenbrainz", slurper.Config.ListenBrainzUser, "spotify", slurper.Spotify != nil, "acoustid", slurper.AcoustID != nil)
 	slurper.Run(ctx)
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

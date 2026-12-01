@@ -20,6 +20,10 @@ linters:
       # files Plex has to read as another user.
       - linters: [gosec]
         text: "G301|G304|G306|G703"
+      # fpcalc is a fixed binary, and the path is a download slurparr made.
+      - path: internal/acoustid/
+        linters: [gosec]
+        text: G204
       # Tag lengths fit: writeFLAC refuses any block past 16 MB.
       - path: internal/tag/
         linters: [gosec]

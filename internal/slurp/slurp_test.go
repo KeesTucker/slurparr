@@ -10,9 +10,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/KeesTucker/slurparr/internal/acoustid"
 	"github.com/KeesTucker/slurparr/internal/library"
 	"github.com/KeesTucker/slurparr/internal/listenbrainz"
 	"github.com/KeesTucker/slurparr/internal/match"
@@ -226,6 +228,71 @@ func TestRetryWaitingSendsOnlyWaitingJobsBack(t *testing.T) {
 	failed, _ := store.Get().Job("failed")
 	if waiting.Stage != StageSearching || len(waiting.Candidates) != 0 || failed.Stage != StageFailed {
 		t.Errorf("waiting %s, failed %s", waiting.Stage, failed.Stage)
+	}
+}
+
+// TestAFileThatSoundsLikeAnotherSongIsDropped is Killshot by Sad Night Dynamite turning out to be house music.
+func TestAFileThatSoundsLikeAnotherSongIsDropped(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("no ffmpeg")
+	}
+	dir := t.TempDir()
+	audio := filepath.Join(dir, "peer.flac")
+	out, err := exec.CommandContext(t.Context(), "ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc", "-t", "1", audio).CombinedOutput()
+	if err != nil {
+		t.Fatalf("ffmpeg: %v: %s", err, out)
+	}
+	fpcalc := filepath.Join(dir, "fpcalc")
+	_ = os.WriteFile(fpcalc, []byte("#!/bin/sh\necho '{\"duration\": 1, \"fingerprint\": \"AQAAfake\"}'\n"), 0o755)
+	acoustID := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"status": "ok", "results": [{"score": 0.97, "recordings": [{"id": "house", "title": "Deep Inside", "artists": [{"name": "Some DJ"}]}]}]}`)
+	}))
+	defer acoustID.Close()
+	listener := acoustid.New("key", acoustID.Client())
+	listener.BaseURL, listener.Fpcalc = acoustID.URL, fpcalc
+	downloads := filepath.Join(dir, "downloads")
+	store, _ := OpenStore(filepath.Join(dir, "state.json"))
+	mb := fakeMusicBrainz(t)
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	s := &Slurper{
+		Store: store, Library: library.New(filepath.Join(dir, "music")),
+		MusicBrainz: musicbrainz.New(mb.URL, nil).WithCoverArtBase(mb.URL),
+		Slskd:       slskd.New(fakeSlskd(t, audio, downloads).URL, "key", nil),
+		AcoustID:    listener, Config: Config{DownloadsDir: downloads},
+		Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return now },
+	}
+	job, _ := s.AddSong("rec-1", "ILUV", "Yeat", FromSearch, false)
+	for range 10 {
+		job, _ = store.Get().Job(job.ID)
+		if len(job.Tried) > 0 || !job.Stage.IsActive() {
+			break
+		}
+		now = now.Add(time.Minute)
+		s.step(t.Context(), job)
+	}
+	if len(job.Tried) != 1 || job.Stage != StageSearching || !strings.Contains(job.Note, "really Deep Inside by Some DJ") {
+		t.Errorf("stage %s, tried %v, note %q", job.Stage, job.Tried, job.Note)
+	}
+	if _, has := s.Library.Has("rec-1"); has {
+		t.Error("the house track was filed")
+	}
+}
+
+func TestSoundsLikeAnotherSongOnlyWhenNothingItSoundsLikeIsTheTrack(t *testing.T) {
+	want := WantedTrack{Tags: tag.Tags{Title: "Killshot", Artist: "Sad Night Dynamite", RecordingID: "rec-killshot"}, ArtistFolder: "Sad Night Dynamite"}
+	for name, c := range map[string]struct {
+		soundsLike  []acoustid.Recording
+		isOtherSong bool
+	}{
+		"unknown to AcoustID":                {nil, false},
+		"the same recording":                 {[]acoustid.Recording{{ID: "rec-killshot", Title: "Killshot"}}, false},
+		"another recording of it":            {[]acoustid.Recording{{ID: "single-edit", Title: "Killshot (feat. Nobody)", Artists: []string{"Sad Night Dynamite"}}}, false},
+		"another artist's song of that name": {[]acoustid.Recording{{ID: "eminem", Title: "Killshot", Artists: []string{"Eminem"}}}, true},
+		"house music":                        {[]acoustid.Recording{{ID: "house", Title: "Deep Inside", Artists: []string{"Some DJ"}}}, true},
+	} {
+		if _, isOther := soundsLikeAnotherSong(want, c.soundsLike); isOther != c.isOtherSong {
+			t.Errorf("%s: another song %v", name, isOther)
+		}
 	}
 }
 
