@@ -49,6 +49,7 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.HandleFunc("POST /jobs/{id}/retry", s.jobAction((*slurp.Slurper).Retry))
 	mux.HandleFunc("POST /jobs/{id}/remove", s.jobAction((*slurp.Slurper).Remove))
 	mux.HandleFunc("POST /jobs/clear-done", s.clearDone)
+	mux.HandleFunc("POST /jobs/retry-failed", s.retryFailed)
 	mux.HandleFunc("POST /liked-songs", s.importLikedSongs)
 	mux.HandleFunc("GET /library", s.library)
 	mux.HandleFunc("POST /library/adopt", s.adopt)
@@ -167,42 +168,64 @@ func (s *Server) renderAdded(w http.ResponseWriter, err error) {
 	}
 }
 
-// shownPerList caps each list, so a 2500-song import doesn't make the
+// shownPerPage is each list's page, so a 2500-song import doesn't make the
 // queue a megabyte every poll.
-const shownPerList = 25
+const shownPerPage = 25
 
-// queueView splits the jobs for the queue fragment, newest first.
+// queueView splits the jobs for the queue fragment, newest first. Jobs
+// waiting on a pick aren't paged: they wait on Kees.
 type queueView struct {
-	Choosing, Active, Failed, Done      []slurp.Job
-	ActiveCount, FailedCount, DoneCount int
+	Choosing             []slurp.Job
+	Active, Failed, Done listPage
 }
 
-func (s *Server) queue(w http.ResponseWriter, _ *http.Request) {
+// listPage is one page of a list. Name is the form field its page number
+// goes back in, as name_page.
+type listPage struct {
+	Name                   string
+	Jobs                   []slurp.Job
+	Count, Page, PageCount int
+}
+
+func (p listPage) Previous() int { return p.Page - 1 }
+func (p listPage) Next() int     { return p.Page + 1 }
+
+// pageOf is the asked page of jobs, the nearest one there is when the list
+// has shrunk under it.
+func pageOf(name string, jobs []slurp.Job, askedPage int) listPage {
+	pageCount := max((len(jobs)+shownPerPage-1)/shownPerPage, 1)
+	page := min(max(askedPage, 1), pageCount)
+	first := (page - 1) * shownPerPage
+	last := min(first+shownPerPage, len(jobs))
+	return listPage{Name: name, Jobs: jobs[first:last], Count: len(jobs), Page: page, PageCount: pageCount}
+}
+
+func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
 	jobs := append([]slurp.Job(nil), s.Slurper.Store.Get().Jobs...)
 	sort.SliceStable(jobs, func(i, j int) bool { return jobs[i].Changed.After(jobs[j].Changed) })
-	var v queueView
+	var choosing, active, failed, done []slurp.Job
 	for _, j := range jobs {
 		switch j.Stage {
 		case slurp.StageChoosing:
-			v.Choosing = append(v.Choosing, j)
+			choosing = append(choosing, j)
 		case slurp.StageFailed:
-			v.FailedCount++
-			if len(v.Failed) < shownPerList {
-				v.Failed = append(v.Failed, j)
-			}
+			failed = append(failed, j)
 		case slurp.StageDone:
-			v.DoneCount++
-			if len(v.Done) < shownPerList {
-				v.Done = append(v.Done, j)
-			}
+			done = append(done, j)
 		default:
-			v.ActiveCount++
-			if len(v.Active) < shownPerList {
-				v.Active = append(v.Active, j)
-			}
+			active = append(active, j)
 		}
 	}
-	s.render(w, "queue", v)
+	askedPage := func(name string) int {
+		page, _ := strconv.Atoi(r.FormValue(name + "_page"))
+		return page
+	}
+	s.render(w, "queue", queueView{
+		Choosing: choosing,
+		Active:   pageOf("active", active, askedPage("active")),
+		Failed:   pageOf("failed", failed, askedPage("failed")),
+		Done:     pageOf("done", done, askedPage("done")),
+	})
 }
 
 func (s *Server) choose(w http.ResponseWriter, r *http.Request) {
@@ -235,6 +258,14 @@ func (s *Server) jobAction(action func(*slurp.Slurper, string) error) http.Handl
 
 func (s *Server) clearDone(w http.ResponseWriter, r *http.Request) {
 	if err := s.Slurper.ClearFinished(); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.queue(w, r)
+}
+
+func (s *Server) retryFailed(w http.ResponseWriter, r *http.Request) {
+	if err := s.Slurper.RetryFailed(); err != nil {
 		s.fail(w, err)
 		return
 	}

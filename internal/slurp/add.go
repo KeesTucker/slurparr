@@ -3,6 +3,7 @@ package slurp
 import (
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/KeesTucker/slurparr/internal/musicbrainz"
 	"github.com/KeesTucker/slurparr/internal/spotify"
@@ -78,15 +79,37 @@ func IsAlreadyQueued(err error) bool { return errors.Is(err, errAlreadyQueued) }
 
 // Retry sends a failed job back to the start, keeping the folders it tried.
 func (s *Slurper) Retry(jobID string) error {
-	return s.Store.UpdateJob(jobID, func(j Job) Job {
-		j.Searches, j.Candidates, j.Download = 0, nil, nil
-		hasTracks := len(j.missingTracks()) > 0
-		if hasTracks {
-			return j.moveTo(StageSearching, "", s.Now())
+	now := s.Now()
+	return s.Store.UpdateJob(jobID, func(j Job) Job { return j.sentBackToStart(now) })
+}
+
+// RetryFailed sends every failed job back to the start in one go.
+func (s *Slurper) RetryFailed() error {
+	now := s.Now()
+	return s.Store.Update(func(st State) State {
+		jobs := make([]Job, len(st.Jobs))
+		for i, j := range st.Jobs {
+			isFailed := j.Stage == StageFailed
+			if isFailed {
+				j = j.sentBackToStart(now)
+			}
+			jobs[i] = j
 		}
-		j.Tracks = nil
-		return j.moveTo(StageFinding, "", s.Now())
+		st.Jobs = jobs
+		return st
 	})
+}
+
+// sentBackToStart is the job searching again for the tracks it still lacks, or finding its tracks again if it has
+// none.
+func (j Job) sentBackToStart(now time.Time) Job {
+	j.Searches, j.Candidates, j.Download = 0, nil, nil
+	hasTracks := len(j.missingTracks()) > 0
+	if hasTracks {
+		return j.moveTo(StageSearching, "", now)
+	}
+	j.Tracks = nil
+	return j.moveTo(StageFinding, "", now)
 }
 
 // Remove drops a job from the queue. A running download carries on in slskd.

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -16,6 +17,42 @@ import (
 	"github.com/KeesTucker/slurparr/internal/slurp"
 	"github.com/KeesTucker/slurparr/web"
 )
+
+// TestQueuePagesListsAndKeepsAPageInRange shows the asked page of a long list, and the last one for a page past it.
+func TestQueuePagesListsAndKeepsAPageInRange(t *testing.T) {
+	store, err := slurp.OpenStore(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	_ = store.Update(func(st slurp.State) slurp.State {
+		for i := range 60 {
+			st = st.WithJob(slurp.Job{ID: fmt.Sprintf("done-%02d", i), Stage: slurp.StageDone, Title: fmt.Sprintf("Song %02d", i), Changed: now.Add(-time.Duration(i) * time.Minute)})
+		}
+		return st
+	})
+	templates, _ := fs.Sub(web.Files, "templates")
+	static, _ := fs.Sub(web.Files, "static")
+	s := &Server{Slurper: &slurp.Slurper{Store: store, Library: library.New(t.TempDir())}, Templates: templates, Static: static, Log: slog.New(slog.DiscardHandler), Context: t.Context()}
+	h, err := s.Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string][]string{
+		"/queue":             {"Page 1 of 3", "Song 00", "Song 24"},
+		"/queue?done_page=2": {"Page 2 of 3", "Song 25", "Song 49"},
+		"/queue?done_page=9": {"Page 3 of 3", "Song 50", "Song 59"},
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
+		body := rec.Body.String()
+		for _, text := range want {
+			if !strings.Contains(body, text) {
+				t.Errorf("%s: no %q", path, text)
+			}
+		}
+	}
+}
 
 // TestPagesRender renders the page and the queue with a job in every stage,
 // so a template mistake fails here and not in the browser.
