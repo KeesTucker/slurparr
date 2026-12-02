@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.2](https://github.com/KeesTucker/slurparr/compare/v1.6.1...v1.6.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* rate a like the tick after the older one is done ([#33](https://github.com/KeesTucker/slurparr/issues/33)) ([0981fbc](https://github.com/KeesTucker/slurparr/commit/0981fbc8733a293408896051625eade337c8cc81))
+
 ## [1.6.1](https://github.com/KeesTucker/slurparr/compare/v1.6.0...v1.6.1) (2026-12-02)
 
 
