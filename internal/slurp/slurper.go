@@ -142,9 +142,17 @@ func (s *Slurper) jobsToStep() []Job {
 	now := s.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	jobs := s.Store.Get().Jobs
+	oldestLikeOnItsWay := oldestLikeOnItsWayLikedAt(jobs)
 	var due []Job
-	for _, j := range s.Store.Get().Jobs {
-		isDue := j.Stage.IsActive() && !now.Before(j.NextTry) && !s.busy[j.ID]
+	for _, j := range jobs {
+		// The prefix also catches 1.6.1's "rating after the older like <title>", whose 30-minute wait goes with it.
+		isWaitingOnOlderLikes := j.Stage == StageRating && strings.HasPrefix(j.Note, "rating after ") && j.Lookup != nil
+		isWaitDone := !now.Before(j.NextTry)
+		if isWaitingOnOlderLikes {
+			isWaitDone = !j.Lookup.LikedAt.After(oldestLikeOnItsWay)
+		}
+		isDue := j.Stage.IsActive() && isWaitDone && !s.busy[j.ID]
 		if isDue {
 			due = append(due, j)
 		}
@@ -154,6 +162,18 @@ func (s *Slurper) jobsToStep() []Job {
 		s.busy[j.ID] = true
 	}
 	return due
+}
+
+// oldestLikeOnItsWayLikedAt is when the oldest liked song still on its way was liked. Every newer like rates after it.
+func oldestLikeOnItsWayLikedAt(jobs []Job) time.Time {
+	var oldest time.Time
+	for _, j := range jobs {
+		isLikeOnItsWay := j.ShouldRate && j.Lookup != nil && j.Stage.IsActive()
+		if isLikeOnItsWay && (oldest.IsZero() || j.Lookup.LikedAt.Before(oldest)) {
+			oldest = j.Lookup.LikedAt
+		}
+	}
+	return oldest
 }
 
 func (s *Slurper) setBusy(id string, isBusy bool) {

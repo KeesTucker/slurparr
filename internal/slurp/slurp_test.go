@@ -634,17 +634,40 @@ func TestEachStageHasSlotsOfItsOwn(t *testing.T) {
 	}
 }
 
-func TestARatingBehindAnOlderLikeWaitsHalfAnHour(t *testing.T) {
+// On 2026-12-02 each rating behind an older like rechecked on a 30-minute timer of its own, so a like that checked
+// just before the one ahead of it finished sat out another half hour, and 1100 ratings went a few an hour.
+func TestARatingBehindAnOlderLikeStepsTheTickAfterItsDone(t *testing.T) {
 	store, _ := OpenStore(filepath.Join(t.TempDir(), "state.json"))
 	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
-	s := &Slurper{Store: store, Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return now }}
+	s := &Slurper{Store: store, Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return now }, busy: map[string]bool{}}
 	older := newJob(FromLikedSongs, now)
-	older.ShouldRate, older.Lookup = true, &Lookup{LikedAt: now.Add(-time.Hour)}
+	older.Stage, older.ShouldRate, older.Lookup = StageSearching, true, &Lookup{LikedAt: now.Add(-time.Hour)}
+	older.NextTry = now.Add(time.Hour)
 	newer := newJob(FromLikedSongs, now)
 	newer.Stage, newer.ShouldRate, newer.Lookup = StageRating, true, &Lookup{LikedAt: now}
 	_ = store.Update(func(st State) State { return st.WithJob(older).WithJob(newer) })
-	if got := s.rate(t.Context(), newer); !got.NextTry.Equal(now.Add(ratingBehindOlderLikeCheckEvery)) {
-		t.Errorf("next try %v", got.NextTry)
+	newer = s.rate(t.Context(), newer)
+	_ = store.UpdateJob(newer.ID, func(Job) Job { return newer })
+	if due := s.jobsToStep(); len(due) != 0 {
+		t.Fatalf("stepped %d jobs with the older like still on its way", len(due))
+	}
+	_ = store.UpdateJob(older.ID, func(j Job) Job { return j.moveTo(StageDone, "", now) })
+	due := s.jobsToStep()
+	if len(due) != 1 || due[0].ID != newer.ID {
+		t.Errorf("stepped %v, not the newer like, once the older one was done", due)
+	}
+}
+
+func TestA161RatingWaitingOnItsTimerStepsOnceTheOlderLikeIsDone(t *testing.T) {
+	store, _ := OpenStore(filepath.Join(t.TempDir(), "state.json"))
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	s := &Slurper{Store: store, Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return now }, busy: map[string]bool{}}
+	job := newJob(FromLikedSongs, now)
+	job.Stage, job.ShouldRate, job.Lookup = StageRating, true, &Lookup{LikedAt: now}
+	job = job.waitUntil(now.Add(30*time.Minute), "rating after the older like I'm Waiting For The Man")
+	_ = store.Update(func(st State) State { return st.WithJob(job) })
+	if due := s.jobsToStep(); len(due) != 1 {
+		t.Errorf("stepped %d jobs, so a 1.6.1 rating still sat out its timer", len(due))
 	}
 }
 
