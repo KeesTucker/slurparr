@@ -62,7 +62,16 @@ func (s *Slurper) find(ctx context.Context, job Job) Job {
 		return job.moveTo(StageDone, "already in the library", now)
 	}
 	release, err := s.MusicBrainz.ReleaseOfRecording(ctx, job.RecordingID)
-	if err != nil {
+	// A recording on no release 404s forever: on 2026-12-02 Confetti's "Cry" retried it every 5 minutes for hours, every
+	// newer like's rating behind it.
+	isOnNoRelease := errors.Is(err, musicbrainz.ErrNotFound)
+	switch {
+	case isOnNoRelease && job.Lookup != nil:
+		job.Tracks = []WantedTrack{looseTrack(*job.Lookup)}
+		return job.moveTo(StageSearching, "on no release on MusicBrainz: tagged from Spotify's names", now)
+	case isOnNoRelease:
+		return job.moveTo(StageFailed, "MusicBrainz has the song on no release", now)
+	case err != nil:
 		return job.waitUntil(now.Add(retryAfterError), "MusicBrainz: "+err.Error())
 	}
 	medium, track, found := musicbrainz.TrackOf(release, job.RecordingID)
