@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.1](https://github.com/KeesTucker/slurparr/compare/v1.7.0...v1.7.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* search a like on no release by spotify's names ([#39](https://github.com/KeesTucker/slurparr/issues/39)) ([2f16d7a](https://github.com/KeesTucker/slurparr/commit/2f16d7a4298ab64ccc2281f141b7165a6b3751c0))
+
 ## [1.7.0](https://github.com/KeesTucker/slurparr/compare/v1.6.3...v1.7.0) (2026-12-02)
 
 
