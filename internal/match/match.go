@@ -111,6 +111,7 @@ func bestFile(w Want, files []slskd.File, used map[string]bool, isAlbum bool) (f
 	titleWords := words.Split(w.Title)
 	artistWords := words.Split(w.Artist)
 	titleSet := words.Set(w.Title)
+	wantedWords := words.Set(w.Title + " " + w.Artist + " " + w.Album)
 	var best fileMatch
 	found := false
 	for _, f := range files {
@@ -122,7 +123,7 @@ func bestFile(w Want, files []slskd.File, used map[string]bool, isAlbum bool) (f
 		pathSet := words.Set(f.Filename)
 		titleShare := words.ShareOfWordsIn(titleWords, nameSet)
 		artistShare := words.ShareOfWordsIn(artistWords, pathSet)
-		if titleShare < 0.5 || hasUnwantedVersion(nameSet, titleSet) {
+		if titleShare < 0.5 || hasUnwantedVersion(nameSet, titleSet) || hasCensoredVersion(pathSet, wantedWords) {
 			continue
 		}
 		lengthScore, isLengthOK, isLengthKnown := lengthScore(w.LengthSeconds, f.LengthSeconds)
@@ -141,6 +142,22 @@ func bestFile(w Want, files []slskd.File, used map[string]bool, isAlbum bool) (f
 		}
 	}
 	return best, found
+}
+
+// censoredVersions mark a clean copy. A clean album is often only marked on its folder ("Album (Clean)/03 - Song"),
+// and runs the same length, so these are looked for in the whole path. The rest of unwantedVersions aren't: a
+// "Remixes" or "Live" folder can hold the real song.
+var censoredVersions = []string{"clean", "censored", "radio"}
+
+// hasCensoredVersion says the path marks a clean copy, unless the wanted song's own words (its title, artist or
+// album: "Not for Radio", "Radio Moscow") have the word.
+func hasCensoredVersion(path, wantedWords map[string]bool) bool {
+	for _, v := range censoredVersions {
+		if path[v] && !wantedWords[v] {
+			return true
+		}
+	}
+	return false
 }
 
 func hasUnwantedVersion(name, wantedTitle map[string]bool) bool {

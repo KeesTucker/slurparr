@@ -28,6 +28,28 @@ func TestRankPrefersTheRightVersionInFLAC(t *testing.T) {
 	}
 }
 
+func TestRankSkipsCleanCopiesEvenWhenOnlyTheFolderSaysSo(t *testing.T) {
+	want := []Want{{Artist: "Kendrick Lamar", Title: "Not Like Us", Album: "GNX", LengthSeconds: 274}}
+	responses := []slskd.Response{
+		peer("clean-folder", true, slskd.File{Filename: `m\Kendrick Lamar - Not Like Us (Clean)\01 - Not Like Us.flac`, LengthSeconds: 274}),
+		peer("censored", true, slskd.File{Filename: `m\Kendrick Lamar\Not Like Us [Censored].flac`, LengthSeconds: 274}),
+		peer("radio", true, slskd.File{Filename: `m\Radio Hits 2024\Kendrick Lamar - Not Like Us.flac`, LengthSeconds: 274}),
+		peer("explicit", false, slskd.File{Filename: `m\Kendrick Lamar\Not Like Us.mp3`, BitRate: 320, LengthSeconds: 274}),
+	}
+	ranked := Rank(want, responses, nil)
+	if len(ranked) != 1 || ranked[0].Username != "explicit" {
+		t.Errorf("ranked %+v, want only the explicit copy", ranked)
+	}
+}
+
+func TestACleanWordInTheSongItselfIsFine(t *testing.T) {
+	want := []Want{{Artist: "Radio Moscow", Title: "Not for Radio", LengthSeconds: 200}}
+	responses := []slskd.Response{peer("a", true, slskd.File{Filename: `m\Radio Moscow\Not for Radio.flac`, LengthSeconds: 200})}
+	if ranked := Rank(want, responses, nil); len(ranked) != 1 {
+		t.Errorf("ranked %+v, want the song: radio is in its own name", ranked)
+	}
+}
+
 // TestALowBitrateMP3IsTakenLast is Cook Thugless's Mosh Pit, only ever on Soulseek at 137 kbps.
 func TestALowBitrateMP3IsTakenLast(t *testing.T) {
 	want := []Want{{Artist: "Cook Thugless", Title: "Mosh Pit", LengthSeconds: 159}}
