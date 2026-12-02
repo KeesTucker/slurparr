@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.3](https://github.com/KeesTucker/slurparr/compare/v1.6.2...v1.6.3) (2026-12-02)
+
+
+### Bug Fixes
+
+* search the artist plainly, and split at apostrophes ([#35](https://github.com/KeesTucker/slurparr/issues/35)) ([5e996b3](https://github.com/KeesTucker/slurparr/commit/5e996b3bdf1f330a01b0f8348d92b95eb897c493))
+
 ## [1.6.2](https://github.com/KeesTucker/slurparr/compare/v1.6.1...v1.6.2) (2026-12-02)
 
 
