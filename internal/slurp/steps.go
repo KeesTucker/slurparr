@@ -129,7 +129,13 @@ func (s *Slurper) search(ctx context.Context, job Job) Job {
 		t := job.Tracks[i]
 		wants = append(wants, match.Want{Artist: artistOf(job, t), Title: t.Tags.Title, Album: t.Tags.Album, Number: t.Tags.TrackNumber, LengthSeconds: t.LengthSeconds})
 	}
-	responses, err := s.Slskd.Search(ctx, searchText(job))
+	responses, err := s.Slskd.Search(ctx, searchText(job, false))
+	if err == nil && filesIn(responses) == 0 {
+		if err := s.waitForSearchTurn(ctx); err != nil {
+			return job
+		}
+		responses, err = s.Slskd.Search(ctx, searchText(job, true))
+	}
 	now := s.Now()
 	if err != nil {
 		return job.waitUntil(now.Add(retryAfterError), err.Error())
@@ -157,10 +163,7 @@ func (s *Slurper) search(ctx context.Context, job Job) Job {
 	if len(candidates) == 0 && isGivenUp {
 		return job.moveTo(StageFailed, "never turned up on Soulseek in 90 days", now)
 	}
-	filesFound := 0
-	for _, r := range responses {
-		filesFound += len(r.Files)
-	}
+	filesFound := filesIn(responses)
 	if len(candidates) == 0 && filesFound == 0 {
 		return job.moveTo(StageFailed, noteNothingOnSoulseek, now)
 	}
@@ -175,16 +178,33 @@ func (s *Slurper) search(ctx context.Context, job Job) Job {
 	return job.moveTo(StageChoosing, "no sure match: pick a folder", now)
 }
 
-// searchText is what to search Soulseek for: the main artist and the title
-// without its features, as words only (Soulseek matches every word).
-func searchText(job Job) string {
+func filesIn(responses []slskd.Response) int {
+	files := 0
+	for _, r := range responses {
+		files += len(r.Files)
+	}
+	return files
+}
+
+// searchText is what to search Soulseek for: the main artist and the title without its features, as words only
+// (Soulseek matches every word). isArtistWildcarded gets past the server's excluded phrases, but only when a plain
+// search finds nothing: on 2026-12-02, "*oon dont worry" found none of the Boon files "boon don t worry" found.
+func searchText(job Job, isArtistWildcarded bool) string {
 	t := job.Tracks[job.missingTracks()[0]]
 	name := t.Tags.Title
 	if job.IsAlbum() || !hasWordSoulseekSearches(name) && t.Tags.Album != "" {
 		name = t.Tags.Album
 	}
-	artist := wildcardedWords(words.Split(artistOf(job, t)))
-	return strings.Join(append(artist, words.Split(withoutFeatures(name))...), " ")
+	artist := searchWords(artistOf(job, t))
+	if isArtistWildcarded {
+		artist = wildcardedWords(artist)
+	}
+	return strings.Join(append(artist, searchWords(withoutFeatures(name))...), " ")
+}
+
+// searchWords splits at apostrophes too: peers split file names there, so "dont" never finds "Don't".
+func searchWords(s string) []string {
+	return words.Split(strings.NewReplacer("'", " ", "’", " ").Replace(s))
 }
 
 // hasWordSoulseekSearches says name has a word longer than a letter. Soulseek skips single letters, so Sir Sly's
