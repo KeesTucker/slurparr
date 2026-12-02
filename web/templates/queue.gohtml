@@ -26,6 +26,7 @@
 {{if .Active.Jobs}}
 <details class="queue-section" data-section="active" open>
 <summary><h4>Working on {{.Active.Count}}</h4></summary>
+{{with .RatingsWaitOn}}<p class="muted small ratings-wait-on">Ratings wait on <strong>{{.Title}}</strong> by {{.Artist}} · {{stageLabel .Stage}}{{with .Note}}: <em>{{.}}</em>{{end}}</p>{{end}}
 <ul class="rows card">{{range .Active.Jobs}}
 	<li class="row">
 		{{template "job-name" .}}

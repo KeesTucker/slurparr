@@ -199,6 +199,8 @@ const shownPerPage = 25
 type queueView struct {
 	Choosing             []slurp.Job
 	Active, Failed, Done listPage
+	// RatingsWaitOn is the oldest like on its way while any rating waits on it, so a song stuck ahead shows by name.
+	RatingsWaitOn *slurp.Job
 }
 
 // listPage is one page of a list. Name is the form field its page number
@@ -226,7 +228,14 @@ func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
 	jobs := append([]slurp.Job(nil), s.Slurper.Store.Get().Jobs...)
 	sort.SliceStable(jobs, func(i, j int) bool { return jobs[i].Changed.After(jobs[j].Changed) })
 	var choosing, active, failed, done []slurp.Job
+	var ratingsWaitOn *slurp.Job
+	oldestLike, hasOldestLike := slurp.OldestLikeOnItsWay(jobs)
 	for _, j := range jobs {
+		isWaitingOnOldestLike := j.Stage == slurp.StageRating && strings.HasPrefix(j.Note, "rating after ") &&
+			hasOldestLike && oldestLike.ID != j.ID
+		if isWaitingOnOldestLike {
+			ratingsWaitOn = &oldestLike
+		}
 		switch j.Stage {
 		case slurp.StageChoosing:
 			choosing = append(choosing, j)
@@ -243,10 +252,11 @@ func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
 		return page
 	}
 	s.render(w, "queue", queueView{
-		Choosing: choosing,
-		Active:   pageOf("active", active, askedPage("active")),
-		Failed:   pageOf("failed", failed, askedPage("failed")),
-		Done:     pageOf("done", done, askedPage("done")),
+		Choosing:      choosing,
+		Active:        pageOf("active", active, askedPage("active")),
+		Failed:        pageOf("failed", failed, askedPage("failed")),
+		Done:          pageOf("done", done, askedPage("done")),
+		RatingsWaitOn: ratingsWaitOn,
 	})
 }
 

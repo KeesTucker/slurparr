@@ -56,6 +56,25 @@ func TestQueuePagesListsAndKeepsAPageInRange(t *testing.T) {
 	}
 }
 
+// On 2026-12-02 Done stopped filling for half an hour with every rating saying only "rating after older likes".
+func TestTheQueueNamesTheLikeRatingsWaitOn(t *testing.T) {
+	store, _ := slurp.OpenStore(filepath.Join(t.TempDir(), "state.json"))
+	now := time.Now()
+	_ = store.Update(func(st slurp.State) slurp.State {
+		return st.WithJob(slurp.Job{ID: "older", Stage: slurp.StageSearching, Title: "I Don't Mind", Artist: "FNKHOUSER", ShouldRate: true, Lookup: &slurp.Lookup{LikedAt: now.Add(-time.Hour)}}).
+			WithJob(slurp.Job{ID: "newer", Stage: slurp.StageRating, Title: "The Siren", Note: "rating after older likes", ShouldRate: true, Lookup: &slurp.Lookup{LikedAt: now}})
+	})
+	templates, _ := fs.Sub(web.Files, "templates")
+	static, _ := fs.Sub(web.Files, "static")
+	s := &Server{Slurper: &slurp.Slurper{Store: store, Library: library.New(t.TempDir())}, Templates: templates, Static: static, Log: slog.New(slog.DiscardHandler), Context: t.Context()}
+	h, _ := s.Handler()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/queue", nil))
+	if body := rec.Body.String(); !strings.Contains(body, "Ratings wait on <strong>I Don&#39;t Mind</strong> by FNKHOUSER") {
+		t.Errorf("no blocker named in %s", body)
+	}
+}
+
 // TestSpotifyCallbackNeedsItsOwnLogin links nothing from a login the page didn't start, and sends its own to
 // Spotify with a state the callback then takes.
 func TestSpotifyCallbackNeedsItsOwnLogin(t *testing.T) {
