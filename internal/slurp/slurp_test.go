@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -328,7 +329,7 @@ func TestSoundsLikeAnotherSongOnlyWhenNothingItSoundsLikeIsTheTrack(t *testing.T
 // artists killshot" and took a house track off another compilation.
 func TestATitleOfSingleLettersIsSearchedByItsAlbum(t *testing.T) {
 	song := Job{Tracks: []WantedTrack{{Tags: tag.Tags{Title: "I.M.G.", Album: "The Rise & Fall of Loverboy"}, ArtistFolder: "Sir Sly", SongArtist: "Sir Sly"}}}
-	if got := searchText(song); got != "*ir *ly the rise and fall of loverboy" {
+	if got := searchText(song, false); got != "sir sly the rise and fall of loverboy" {
 		t.Errorf("searched %q", got)
 	}
 }
@@ -356,11 +357,11 @@ func TestRetryForgetsTheTriedFoldersButTheDailyRetryKeepsThem(t *testing.T) {
 
 func TestASongOnACompilationIsSearchedByItsOwnArtist(t *testing.T) {
 	song := Job{Tracks: []WantedTrack{{Tags: tag.Tags{Title: "Killshot"}, ArtistFolder: "Various Artists", SongArtist: "Sad Night Dynamite"}}}
-	if got := searchText(song); got != "*ad *ight *ynamite killshot" {
+	if got := searchText(song, false); got != "sad night dynamite killshot" {
 		t.Errorf("searched %q", got)
 	}
 	album := Job{ReleaseGroupID: "rg", Tracks: []WantedTrack{{Tags: tag.Tags{Album: "100 Greatest 2020 Songs"}, ArtistFolder: "Various Artists", SongArtist: "Sad Night Dynamite"}}}
-	if got := searchText(album); got != "*arious *rtists 100 greatest 2020 songs" {
+	if got := searchText(album, false); got != "various artists 100 greatest 2020 songs" {
 		t.Errorf("an album searched %q", got)
 	}
 }
@@ -469,8 +470,51 @@ func TestRetryFailedSendsBackOnlyFailedJobs(t *testing.T) {
 
 func TestSearchTextDropsFeatures(t *testing.T) {
 	job := Job{Tracks: []WantedTrack{{ArtistFolder: "Yung Kayo", Tags: tag.Tags{Title: "YEET (feat. Yeat)"}}}}
-	if got := searchText(job); got != "*ung *ayo yeet" {
+	if got := searchText(job, false); got != "yung kayo yeet" {
 		t.Errorf("searchText = %q", got)
+	}
+}
+
+func TestSearchTextSplitsAtApostrophes(t *testing.T) {
+	job := Job{Tracks: []WantedTrack{{ArtistFolder: "Boon", Tags: tag.Tags{Title: "Don’t Worry"}}}}
+	if got := searchText(job, false); got != "boon don t worry" {
+		t.Errorf("searchText = %q", got)
+	}
+}
+
+// On 2026-12-02, 65 liked songs by small artists waited on a pick between other artists' songs of the same name: the
+// wildcarded artist found few of their files, and a plain search found them.
+func TestASearchWildcardsTheArtistOnlyWhenPlainFindsNothing(t *testing.T) {
+	var searched []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/v0/searches", func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ SearchText string }
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		searched = append(searched, body.SearchText)
+		_, _ = io.WriteString(w, `{"id": "s-1"}`)
+	})
+	mux.HandleFunc("GET /api/v0/searches/s-1", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"isComplete": true}`) })
+	mux.HandleFunc("GET /api/v0/searches/s-1/responses", func(w http.ResponseWriter, _ *http.Request) {
+		isPlain := len(searched) == 1
+		if isPlain {
+			_, _ = io.WriteString(w, `[]`)
+			return
+		}
+		_ = json.NewEncoder(w).Encode([]slskd.Response{{Username: "peer", Files: []slskd.File{{Filename: `music\Franz Ferdinand\Take Me Out.m4a`, Size: 1}}}})
+	})
+	mux.HandleFunc("DELETE /api/v0/searches/s-1", func(http.ResponseWriter, *http.Request) {})
+	soulseek := httptest.NewServer(mux)
+	defer soulseek.Close()
+	store, _ := OpenStore(filepath.Join(t.TempDir(), "state.json"))
+	s := &Slurper{Store: store, Slskd: slskd.New(soulseek.URL, "key", nil), Log: slog.New(slog.DiscardHandler), Now: time.Now}
+	job := newJob(FromLikedSongs, time.Now())
+	job.Stage = StageSearching
+	job.Tracks = []WantedTrack{{Tags: tag.Tags{Title: "Take Me Out"}, SongArtist: "Franz Ferdinand"}}
+	_ = store.Update(func(st State) State { return st.WithJob(job) })
+	s.step(t.Context(), job)
+	want := []string{"franz ferdinand take me out", "*ranz *erdinand take me out"}
+	if !slices.Equal(searched, want) {
+		t.Errorf("searched %q, want %q", searched, want)
 	}
 }
 
@@ -482,7 +526,7 @@ func TestSearchTextWildcardsTheArtistPastExcludedPhrases(t *testing.T) {
 	}
 	for artist, want := range cases {
 		job := Job{Tracks: []WantedTrack{{ArtistFolder: artist, Tags: tag.Tags{Title: "Take Me Out"}}}}
-		if got := searchText(job); got != want {
+		if got := searchText(job, true); got != want {
 			t.Errorf("searchText for %s = %q, want %q", artist, got, want)
 		}
 	}
