@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.8.0](https://github.com/KeesTucker/slurparr/compare/v1.7.3...v1.8.0) (2026-12-02)
+
+
+### Features
+
+* mirror ListenBrainz playlists to Plex ([#45](https://github.com/KeesTucker/slurparr/issues/45)) ([8b7c395](https://github.com/KeesTucker/slurparr/commit/8b7c39568e2e23a7ba92324654dd13ee7cdad3e8))
+* mirror ListenBrainz playlists to Plex playlists ([8b7c395](https://github.com/KeesTucker/slurparr/commit/8b7c39568e2e23a7ba92324654dd13ee7cdad3e8))
+
 ## [1.7.3](https://github.com/KeesTucker/slurparr/compare/v1.7.2...v1.7.3) (2026-12-02)
 
 
