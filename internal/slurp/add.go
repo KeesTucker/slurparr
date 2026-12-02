@@ -43,7 +43,9 @@ func (s *Slurper) queueLikedSongs(tracks []spotify.Track) (int, error) {
 		for _, t := range oldestFirst {
 			song := likedSongKey(t.Artist, t.Title)
 			uris, songs = append(uris, t.URI), append(songs, song)
-			if known[t.URI] || knownSongs[song] {
+			// Spotify lists a song it has taken down with no title or artist: there's nothing to search for.
+			isTakenDown := strings.TrimSpace(t.Title) == ""
+			if known[t.URI] || knownSongs[song] || isTakenDown {
 				continue
 			}
 			known[t.URI], knownSongs[song] = true, true

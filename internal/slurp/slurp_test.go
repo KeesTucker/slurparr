@@ -411,6 +411,22 @@ func TestARetriedLooseSongIsLookedUpAgain(t *testing.T) {
 	}
 }
 
+// On 2026-12-02 a liked song Spotify had taken down, with no title or artist, sent slskd an empty search every tick,
+// which it refused, and held every newer rating.
+func TestASongWithNoNamesFailsRatherThanSearchingNothing(t *testing.T) {
+	store, _ := OpenStore(filepath.Join(t.TempDir(), "state.json"))
+	s := &Slurper{Store: store, Log: slog.New(slog.DiscardHandler), Now: time.Now}
+	job := newJob(FromLikedSongs, time.Now())
+	job.Stage, job.Lookup = StageSearching, &Lookup{}
+	job.Tracks = []WantedTrack{looseTrack(*job.Lookup)}
+	if got := s.search(t.Context(), job); got.Stage != StageFailed {
+		t.Errorf("stage %s, note %q", got.Stage, got.Note)
+	}
+	if added, _ := s.queueLikedSongs([]spotify.Track{{URI: "spotify:track:gone"}}); added != 0 {
+		t.Error("queued a liked song with no title")
+	}
+}
+
 func TestSoulseekFilesThatArentTheSongSaySo(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v0/searches", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"id": "s-1"}`) })

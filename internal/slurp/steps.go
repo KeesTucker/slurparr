@@ -129,6 +129,9 @@ func (s *Slurper) search(ctx context.Context, job Job) Job {
 		return job.moveTo(StageDone, "already in the library", s.Now())
 	case job.Searches >= searchesAllowed:
 		return job.moveTo(StageFailed, fmt.Sprintf("gave up after %d searches", job.Searches), s.Now())
+	case strings.TrimSpace(searchText(job, false)) == "":
+		// slskd refuses an empty search, so a song with no names retried forever, every newer like's rating behind it.
+		return job.moveTo(StageFailed, "no title or artist to search for", s.Now())
 	}
 	if err := s.waitForSearchTurn(ctx); err != nil {
 		return job
