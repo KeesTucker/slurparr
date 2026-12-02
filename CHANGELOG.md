@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.7.3](https://github.com/KeesTucker/slurparr/compare/v1.7.2...v1.7.3) (2026-12-02)
+
+
+### Bug Fixes
+
+* skip clean, censored and radio copies ([#43](https://github.com/KeesTucker/slurparr/issues/43)) ([a7ac714](https://github.com/KeesTucker/slurparr/commit/a7ac714bdb1096e62d27823cf66637fb9cb172f2))
+* skip clean, censored and radio copies, folder names too ([a7ac714](https://github.com/KeesTucker/slurparr/commit/a7ac714bdb1096e62d27823cf66637fb9cb172f2))
+
 ## [1.7.2](https://github.com/KeesTucker/slurparr/compare/v1.7.1...v1.7.2) (2026-12-02)
 
 
