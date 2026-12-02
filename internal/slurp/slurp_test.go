@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"github.com/KeesTucker/slurparr/internal/listenbrainz"
 	"github.com/KeesTucker/slurparr/internal/match"
 	"github.com/KeesTucker/slurparr/internal/musicbrainz"
+	plexclient "github.com/KeesTucker/slurparr/internal/plex"
 	"github.com/KeesTucker/slurparr/internal/slskd"
 	"github.com/KeesTucker/slurparr/internal/spotify"
 	"github.com/KeesTucker/slurparr/internal/tag"
@@ -614,6 +616,101 @@ func TestOwnPlaylistsSyncAgainWhenChanged(t *testing.T) {
 	}
 	if !sawToken {
 		t.Error("the token wasn't sent")
+	}
+}
+
+func TestPlaylistsAreMirroredInPlexAsTheirSongsArrive(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("no ffmpeg")
+	}
+	libraryDir := t.TempDir()
+	file := func(rec, title string) {
+		path := filepath.Join(libraryDir, "Gorillaz", title+".flac")
+		_ = os.MkdirAll(filepath.Dir(path), 0o755)
+		out, err := exec.CommandContext(t.Context(), "ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc", "-t", "1",
+			"-metadata", "title="+title, "-metadata", "MUSICBRAINZ_TRACKID="+rec, path).CombinedOutput()
+		if err != nil {
+			t.Fatalf("ffmpeg: %v: %s", err, out)
+		}
+	}
+	file("rec-1", "Aries")
+
+	lb := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/1/user/antboy/playlists/createdfor":
+			_, _ = io.WriteString(w, `{"playlists": [
+				{"playlist": {"identifier": "https://listenbrainz.org/playlist/new", "title": "Weekly Jams, this week",
+					"extension": {"https://musicbrainz.org/doc/jspf#playlist": {"additional_metadata": {"algorithm_metadata": {"source_patch": "weekly-jams"}}}}}},
+				{"playlist": {"identifier": "https://listenbrainz.org/playlist/old", "title": "Weekly Jams, last week",
+					"extension": {"https://musicbrainz.org/doc/jspf#playlist": {"additional_metadata": {"algorithm_metadata": {"source_patch": "weekly-jams"}}}}}}]}`)
+		case "/1/user/antboy/playlists":
+			_, _ = io.WriteString(w, `{"playlists": []}`)
+		case "/1/playlist/new":
+			_, _ = io.WriteString(w, `{"playlist": {"track": [
+				{"identifier": ["https://musicbrainz.org/recording/rec-2"], "title": "Tranz"},
+				{"identifier": ["https://musicbrainz.org/recording/rec-1"], "title": "Aries"}]}}`)
+		case "/1/playlist/old":
+			_, _ = io.WriteString(w, `{"playlist": {"track": [{"identifier": ["https://musicbrainz.org/recording/rec-9"], "title": "Old"}]}}`)
+		}
+	}))
+	defer lb.Close()
+
+	var created, filled []string
+	isMade := false
+	plex := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		switch {
+		case r.URL.Path == "/identity":
+			_, _ = io.WriteString(w, `{"MediaContainer": {"machineIdentifier": "box"}}`)
+		case r.URL.Path == "/playlists" && r.Method == http.MethodGet:
+			if isMade {
+				_, _ = io.WriteString(w, `{"MediaContainer": {"Metadata": [{"ratingKey": "77", "title": "Weekly Jams", "smart": false}]}}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"MediaContainer": {}}`)
+		case r.URL.Path == "/playlists" && r.Method == http.MethodPost:
+			isMade = true
+			created = append(created, q.Get("title")+" "+q.Get("uri"))
+		case r.URL.Path == "/playlists/77/items" && r.Method == http.MethodPut:
+			filled = append(filled, q.Get("uri"))
+		case r.URL.Path == "/library/sections/1/all":
+			file := "/plex/music/Gorillaz/" + q.Get("title") + ".flac"
+			_, _ = fmt.Fprintf(w, `{"MediaContainer": {"Metadata": [{"ratingKey": "key-%s", "Media": [{"Part": [{"file": %q}]}]}]}}`, q.Get("title"), file)
+		}
+	}))
+	defer plex.Close()
+
+	lib := library.New(libraryDir)
+	store, _ := OpenStore(filepath.Join(t.TempDir(), "state.json"))
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	s := &Slurper{
+		Store: store, Library: lib, Log: slog.New(slog.DiscardHandler),
+		ListenBrainz: listenbrainz.New(lb.URL, nil),
+		Plex:         plexclient.New(plex.URL, "token", "1", plex.Client()),
+		Config:       Config{ListenBrainzUser: "antboy", PlexLibraryRoot: "/plex/music"},
+		Now:          func() time.Time { return now },
+	}
+	sync := func() {
+		s.untagged, _ = lib.Index()
+		s.indexed = true
+		now = now.Add(2 * time.Hour)
+		s.syncPlaylists(t.Context())
+	}
+
+	sync()
+	wantFirst := []string{"Weekly Jams server://box/com.plexapp.plugins.library/library/metadata/key-Aries"}
+	if !reflect.DeepEqual(created, wantFirst) {
+		t.Fatalf("created %v, want this week's Weekly Jams with the song in the library", created)
+	}
+	sync()
+	if len(filled) != 0 {
+		t.Errorf("rewrote an unchanged playlist: %v", filled)
+	}
+	file("rec-2", "Tranz")
+	sync()
+	wantFilled := []string{"server://box/com.plexapp.plugins.library/library/metadata/key-Tranz,key-Aries"}
+	if !reflect.DeepEqual(filled, wantFilled) {
+		t.Errorf("filled %v, want both songs in the playlist's order", filled)
 	}
 }
 

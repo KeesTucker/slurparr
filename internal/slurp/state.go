@@ -22,8 +22,11 @@ type State struct {
 	// playlist's last change at the time: a later change queues it again.
 	PlaylistsDone map[string]time.Time `json:"playlistsDone"`
 	PlaylistsAt   time.Time            `json:"playlistsAt"`
-	Adopt         Adopt                `json:"adopt"`
-	Spotify       SpotifyLink          `json:"spotify"`
+	// PlexPlaylists are the library files last put in each Plex playlist mirroring a ListenBrainz one, by title, so
+	// an unchanged one isn't rewritten every hour.
+	PlexPlaylists map[string][]string `json:"plexPlaylists,omitempty"`
+	Adopt         Adopt               `json:"adopt"`
+	Spotify       SpotifyLink         `json:"spotify"`
 }
 
 // SpotifyLink is the Spotify account whose liked songs are downloaded.
@@ -106,6 +109,17 @@ func (s State) WithPlaylistDone(id string, at time.Time) State {
 	}
 	done[id] = at
 	s.PlaylistsDone = done
+	return s
+}
+
+// WithPlexPlaylist is s with the files last put in the Plex playlist title.
+func (s State) WithPlexPlaylist(title string, paths []string) State {
+	playlists := make(map[string][]string, len(s.PlexPlaylists)+1)
+	for k, v := range s.PlexPlaylists {
+		playlists[k] = v
+	}
+	playlists[title] = slices.Clone(paths)
+	s.PlexPlaylists = playlists
 	return s
 }
 
