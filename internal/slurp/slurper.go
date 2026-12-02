@@ -27,8 +27,7 @@ type Config struct {
 	// PlexLibraryRoot is the library's root as Plex sees it.
 	PlexLibraryRoot  string
 	ListenBrainzUser string
-	// Workers is how many searches move along at once, and again how many
-	// other steps (download checks, filing, lookups).
+	// Workers is how many jobs of each stage move along at once.
 	Workers int
 	// SearchGap spaces Soulseek searches: the server kicks clients that
 	// search too often.
@@ -60,6 +59,7 @@ type Slurper struct {
 func (s *Slurper) Run(ctx context.Context) {
 	s.busy = map[string]bool{}
 	go s.indexLibrary()
+	s.restartAdoptCutShort(ctx)
 	pools := newWorkerPools(s.Config.Workers)
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
@@ -84,25 +84,20 @@ func (s *Slurper) Run(ctx context.Context) {
 	}
 }
 
-// workerPools splits the workers in two. Searches wait their turn on
-// SearchGap while holding a slot, so a long search backlog filled every slot
-// and download checks waited a whole pass between looks.
-type workerPools struct {
-	searches chan struct{}
-	others   chan struct{}
-}
+// workerPools gives each stage slots of its own, so a backlog in one never holds up another. Shared, searches
+// waiting on SearchGap held up download checks, and 596 rating rechecks held up the lookups they waited on.
+type workerPools map[Stage]chan struct{}
 
 func newWorkerPools(workersEach int) workerPools {
 	size := max(workersEach, 1)
-	return workerPools{searches: make(chan struct{}, size), others: make(chan struct{}, size)}
+	pools := workerPools{}
+	for _, stage := range []Stage{StageFinding, StageSearching, StageDownloading, StageFiling, StageRating} {
+		pools[stage] = make(chan struct{}, size)
+	}
+	return pools
 }
 
-func (p workerPools) poolFor(job Job) chan struct{} {
-	if job.Stage == StageSearching {
-		return p.searches
-	}
-	return p.others
-}
+func (p workerPools) poolFor(job Job) chan struct{} { return p[job.Stage] }
 
 // startStep steps job in the background if its pool has a free slot. With
 // none, the job is let go and comes round again on the next tick, so a full
@@ -142,8 +137,7 @@ func (s *Slurper) LibraryStatus() (isIndexed bool, untagged []string) {
 	return s.indexed, s.untagged
 }
 
-// jobsToStep picks the active jobs that are due and not already running, oldest first, and marks them busy. Ratings
-// go after the rest: they're only waiting, and taking slots first they starved the lookups they waited on.
+// jobsToStep picks the active jobs that are due and not already running, oldest first, and marks them busy.
 func (s *Slurper) jobsToStep() []Job {
 	now := s.Now()
 	s.mu.Lock()
@@ -155,13 +149,7 @@ func (s *Slurper) jobsToStep() []Job {
 			due = append(due, j)
 		}
 	}
-	sort.SliceStable(due, func(a, b int) bool {
-		isRatingA, isRatingB := due[a].Stage == StageRating, due[b].Stage == StageRating
-		if isRatingA != isRatingB {
-			return isRatingB
-		}
-		return due[a].Added.Before(due[b].Added)
-	})
+	sort.SliceStable(due, func(a, b int) bool { return due[a].Added.Before(due[b].Added) })
 	for _, j := range due {
 		s.busy[j.ID] = true
 	}

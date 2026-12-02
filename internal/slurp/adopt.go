@@ -41,6 +41,17 @@ func (s *Slurper) StartAdopt(ctx context.Context) error {
 	return err
 }
 
+// restartAdoptCutShort starts again an adopt a restart cut short. The pass lives in memory but its running flag is
+// saved, so after a deploy it showed as running forever and no new one could start. Files already moved are skipped.
+func (s *Slurper) restartAdoptCutShort(ctx context.Context) {
+	wasCutShort := s.Store.Get().Adopt.IsRunning
+	if !wasCutShort {
+		return
+	}
+	s.updateAdopt(func(Adopt) Adopt { return Adopt{IsRunning: true, Started: s.Now()} })
+	go s.adopt(ctx)
+}
+
 func (s *Slurper) adopt(ctx context.Context) {
 	byRelease := map[string][]adoptFile{}
 	var toLookUp []namedFile
