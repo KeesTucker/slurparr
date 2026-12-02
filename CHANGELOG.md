@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.2](https://github.com/KeesTucker/slurparr/compare/v1.7.1...v1.7.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* fail a song with nothing to search for ([#41](https://github.com/KeesTucker/slurparr/issues/41)) ([9e48254](https://github.com/KeesTucker/slurparr/commit/9e482547b5d19487c796ecf560df0faf0f63ddd7))
+
 ## [1.7.1](https://github.com/KeesTucker/slurparr/compare/v1.7.0...v1.7.1) (2026-12-02)
 
 
