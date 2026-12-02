@@ -27,9 +27,9 @@ const (
 	// ratingWaitsUntil is short because every newer like waits behind a song Plex hasn't found.
 	ratingWaitsUntil = time.Hour
 	ratingCheckEvery = 5 * time.Minute
-	// ratingBehindOlderLikeCheckEvery is slower: on 2026-12-02, 596 songs behind older likes rechecking every 5
-	// minutes took nearly every slot, and the lookups those likes waited on barely ran.
-	ratingBehindOlderLikeCheckEvery = 30 * time.Minute
+	// ratingAfterOlderLikes is a rating's note while an older like is on its way. jobsToStep holds back a job with it
+	// till then, so the next like rates the tick after the one before it.
+	ratingAfterOlderLikes = "rating after older likes"
 	// searchesAllowed is how many times a job searches before giving up:
 	// every failed folder sends it back to search.
 	searchesAllowed = 4
@@ -401,8 +401,8 @@ func (s *Slurper) file(ctx context.Context, job Job) Job {
 // they were liked, so it waits while an older one is still on its way.
 func (s *Slurper) rate(ctx context.Context, job Job) Job {
 	now := s.Now()
-	if older, isWaiting := s.olderLikedSongOnItsWay(job); isWaiting {
-		return job.waitUntil(now.Add(ratingBehindOlderLikeCheckEvery), "rating after the older like "+older.Title)
+	if _, isWaiting := s.olderLikedSongOnItsWay(job); isWaiting {
+		return job.waitUntil(now, ratingAfterOlderLikes)
 	}
 	tracks := append([]WantedTrack(nil), job.Tracks...)
 	allRated := true
