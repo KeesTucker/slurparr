@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.1](https://github.com/KeesTucker/slurparr/compare/v1.6.0...v1.6.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* give each stage its own slots, and restart an adopt a restart cut short ([#31](https://github.com/KeesTucker/slurparr/issues/31)) ([747701c](https://github.com/KeesTucker/slurparr/commit/747701c694fc6b132fbf8f34d8e69094f300d423))
+
 ## [1.6.0](https://github.com/KeesTucker/slurparr/compare/v1.5.3...v1.6.0) (2026-12-01)
 
 
