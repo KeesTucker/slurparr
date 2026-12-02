@@ -468,6 +468,23 @@ func TestRetryFailedSendsBackOnlyFailedJobs(t *testing.T) {
 	}
 }
 
+func TestALikeOnNoReleaseIsSearchedBySpotifysNames(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /ws/2/recording/rec-cry", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"id": "rec-cry", "releases": []}`)
+	})
+	mb := httptest.NewServer(mux)
+	defer mb.Close()
+	store, _ := OpenStore(filepath.Join(t.TempDir(), "state.json"))
+	s := &Slurper{Store: store, Library: library.New(t.TempDir()), MusicBrainz: musicbrainz.New(mb.URL, nil), Log: slog.New(slog.DiscardHandler), Now: time.Now}
+	job := newJob(FromLikedSongs, time.Now())
+	job.RecordingID, job.Lookup = "rec-cry", &Lookup{Artist: "Confetti", Title: "Cry"}
+	got := s.find(t.Context(), job)
+	if got.Stage != StageSearching || len(got.Tracks) != 1 || got.Tracks[0].Tags.Title != "Cry" {
+		t.Errorf("stage %s, note %q, tracks %v", got.Stage, got.Note, got.Tracks)
+	}
+}
+
 func TestSearchTextDropsFeatures(t *testing.T) {
 	job := Job{Tracks: []WantedTrack{{ArtistFolder: "Yung Kayo", Tags: tag.Tags{Title: "YEET (feat. Yeat)"}}}}
 	if got := searchText(job, false); got != "yung kayo yeet" {
