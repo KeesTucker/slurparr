@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.0](https://github.com/KeesTucker/slurparr/compare/v1.6.3...v1.7.0) (2026-12-02)
+
+
+### Features
+
+* name the like ratings wait on ([#37](https://github.com/KeesTucker/slurparr/issues/37)) ([25dd3f0](https://github.com/KeesTucker/slurparr/commit/25dd3f046088fea83a8ba9cec7607e4c1cda9825))
+
 ## [1.6.3](https://github.com/KeesTucker/slurparr/compare/v1.6.2...v1.6.3) (2026-12-02)
 
 
