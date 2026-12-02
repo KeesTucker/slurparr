@@ -23,4 +23,8 @@ without asking Kees.
   `ACOUSTID_API_KEY`): a file AcoustID knows as another song drops its
   folder. The image carries chromaprint's static `fpcalc`, pinned in the
   Dockerfile.
+- ListenBrainz playlists are mirrored to Plex playlists of the same title,
+  hourly (`mirrorInPlex`): this week's Weekly Jams and Weekly Exploration,
+  and the user's own. Songs are matched by recording ID, so only songs in the
+  library with MusicBrainz IDs make it in.
 - Lint with `golangci-lint run ./...`; tests need ffmpeg.
