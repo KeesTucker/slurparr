@@ -1,4 +1,4 @@
-/* shelfarr's look (EB Garamond, Playfair Display, soft cards) in moss green. */
+/* shelfarr's look (EB Garamond, Playfair Display, soft cards) in plum purple. */
 
 @font-face { font-family: "EB Garamond"; font-weight: 400; font-style: normal; font-display: swap; src: url(fonts/eb-garamond-latin-400-normal.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
 @font-face { font-family: "EB Garamond"; font-weight: 400; font-style: normal; font-display: swap; src: url(fonts/eb-garamond-latin-ext-400-normal.woff2) format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
@@ -10,30 +10,30 @@
 @font-face { font-family: "Playfair Display"; font-weight: 700; font-style: normal; font-display: swap; src: url(fonts/playfair-display-latin-ext-700-normal.woff2) format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
 
 :root {
-	--moss-50: #f2f8f1;
-	--moss-100: #e1eedc;
-	--moss-200: #c3dcb9;
-	--moss-300: #9cc38e;
-	--moss-400: #6fa35f;
-	--moss-500: #4f8240;
-	--moss-600: #3b6530;
-	--moss-700: #2b4b23;
-	--moss-800: #1d3318;
-	--moss-900: #11200e;
-	--moss-950: #081107;
+	--plum-50: #f7f2f8;
+	--plum-100: #ece0ee;
+	--plum-200: #d9c1dd;
+	--plum-300: #bf9bc6;
+	--plum-400: #9f71a8;
+	--plum-500: #82528b;
+	--plum-600: #683f71;
+	--plum-700: #4f2f56;
+	--plum-800: #36203b;
+	--plum-900: #221425;
+	--plum-950: #120a14;
 
 	/* Each colour is light-dark(light, dark): color-scheme picks, so the
 	   device's setting wins until theme.js sets data-theme. */
-	--page: light-dark(var(--moss-50), var(--moss-950));
-	--surface: light-dark(var(--moss-100), var(--moss-900));
-	--border: light-dark(var(--moss-400), var(--moss-700));
-	--text: light-dark(var(--moss-900), var(--moss-100));
-	--heading: light-dark(var(--moss-800), var(--moss-100));
-	--muted: light-dark(var(--moss-600), var(--moss-400));
-	--hover: light-dark(var(--moss-200), var(--moss-800));
-	--button: light-dark(var(--moss-700), var(--moss-300));
-	--button-text: light-dark(var(--moss-50), var(--moss-950));
-	--button-hover: light-dark(var(--moss-600), var(--moss-200));
+	--page: light-dark(var(--plum-50), var(--plum-950));
+	--surface: light-dark(var(--plum-100), var(--plum-900));
+	--border: light-dark(var(--plum-400), var(--plum-700));
+	--text: light-dark(var(--plum-900), var(--plum-100));
+	--heading: light-dark(var(--plum-800), var(--plum-100));
+	--muted: light-dark(var(--plum-600), var(--plum-400));
+	--hover: light-dark(var(--plum-200), var(--plum-800));
+	--button: light-dark(var(--plum-700), var(--plum-300));
+	--button-text: light-dark(var(--plum-50), var(--plum-950));
+	--button-hover: light-dark(var(--plum-600), var(--plum-200));
 	--error-bg: light-dark(#fef2f2, #450a0a66);
 	--error: light-dark(#b91c1c, #f87171);
 	color-scheme: light dark;
@@ -91,13 +91,13 @@ main.wrap { padding-top: 1.5rem; padding-bottom: 4rem; }
 	flex: 1 1 18rem; font: inherit; font-size: 1.1rem; color: var(--text);
 	background: var(--page); border: 1px solid var(--border); border-radius: .5rem; padding: .5rem .75rem;
 }
-.search input[type=search]:focus { outline: 2px solid var(--moss-500); outline-offset: 1px; }
+.search input[type=search]:focus { outline: 2px solid var(--plum-500); outline-offset: 1px; }
 .kinds { display: flex; gap: .25rem; }
 .kinds input { position: absolute; opacity: 0; pointer-events: none; }
 .kinds span { display: inline-block; padding: .3rem .8rem; border-radius: .5rem; font-size: .9rem; color: var(--muted); cursor: pointer; }
 .kinds span:hover { background: var(--hover); }
 .kinds input:checked + span { background: var(--button); color: var(--button-text); }
-.kinds input:focus-visible + span { outline: 2px solid var(--moss-500); }
+.kinds input:focus-visible + span { outline: 2px solid var(--plum-500); }
 .indicator { display: none; }
 .htmx-request .indicator, .indicator.htmx-request { display: inline; }
 #results:not(:has(*)) { display: none; }
@@ -122,14 +122,14 @@ main.wrap { padding-top: 1.5rem; padding-bottom: 4rem; }
 .button:hover { background: var(--button-hover); }
 .button:disabled, .button.htmx-request { opacity: .5; pointer-events: none; }
 .button.small { padding: .3rem .75rem; font-size: .8rem; }
-.button.outline { background: var(--surface); color: var(--heading); border-color: var(--moss-500); }
+.button.outline { background: var(--surface); color: var(--heading); border-color: var(--plum-500); }
 .button.outline:hover { background: var(--hover); }
 .button.ghost { background: transparent; color: var(--muted); }
 .button.ghost:hover { background: var(--hover); color: var(--heading); }
 .with-action { display: flex; align-items: center; justify-content: space-between; }
 
 .badge { display: inline-block; padding: .1rem .55rem; border-radius: 999px; border: 1px solid var(--border); font-size: .75rem; color: var(--muted); white-space: nowrap; }
-.badge.downloading, .badge.filing { border-color: var(--moss-500); color: var(--heading); }
+.badge.downloading, .badge.filing { border-color: var(--plum-500); color: var(--heading); }
 
 .pager { display: flex; align-items: center; justify-content: center; gap: .75rem; margin-top: .5rem; }
 
@@ -143,7 +143,7 @@ main.wrap { padding-top: 1.5rem; padding-bottom: 4rem; }
 .song-actions { display: flex; gap: .4rem; flex-wrap: wrap; justify-content: flex-end; }
 
 .progress { width: 7rem; height: .4rem; border-radius: 999px; background: var(--hover); overflow: hidden; }
-.progress div { height: 100%; background: var(--moss-500); transition: width .4s; }
+.progress div { height: 100%; background: var(--plum-500); transition: width .4s; }
 .card > .progress { width: 100%; margin: .5rem 0; }
 
 input[type=file] { font: inherit; font-size: .85rem; color: var(--muted); max-width: 100%; margin-bottom: .5rem; }

@@ -5,7 +5,7 @@ plain CSS. No node toolchain, no frontend framework, no Go dependencies
 without asking Kees.
 
 - The look is shelfarr's (EB Garamond, Playfair Display, its cards and buttons)
-  in moss green, in `web/static/slurparr.css`. Not kees-ds.
+  in plum purple, in `web/static/slurparr.css`. Not kees-ds.
 - htmx is vendored at `web/static/htmx.min.js` (2.0.11, npm `htmx.org`);
   Renovate doesn't bump it.
 - Tags are written by hand in `internal/tag` (FLAC Vorbis comments, ID3v2.4).
