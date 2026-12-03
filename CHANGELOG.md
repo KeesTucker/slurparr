@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.9.0](https://github.com/KeesTucker/slurparr/compare/v1.8.0...v1.9.0) (2026-12-03)
+
+
+### Features
+
+* plum purple scheme and a drink logo ([#47](https://github.com/KeesTucker/slurparr/issues/47)) ([cf0b7cf](https://github.com/KeesTucker/slurparr/commit/cf0b7cfa3578dcad2dac30732179f3ac32da83c5))
+
 ## [1.8.0](https://github.com/KeesTucker/slurparr/compare/v1.7.3...v1.8.0) (2026-12-02)
 
 
